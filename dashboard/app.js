@@ -145,6 +145,7 @@ async function loadRepo() {
   S.me = S.me || (await api('GET', '/user'));
 }
 async function loadControl() {
+  if (!S.me) S.me = await api('GET', '/user');
   const list = await api('GET', `${R()}/issues?labels=${encodeURIComponent(LABELS.control)}&state=open&per_page=5`);
   S.control = list[0] || null;
   if (S.control) {
@@ -182,6 +183,35 @@ function roleOf(login = '', body = '') {
   if (S.me && login === S.me.login) return ['dir', '🎬 디렉터(나)'];
   return ['sys', login];
 }
+
+// ---------- 새 소식(읽지 않은 AI 메시지) ----------
+// 저장소 전체 댓글을 한 번에 가져와, 작업별로 마지막으로 본 시각 이후의 AI·자동화 댓글을 센다.
+async function loadUnread() {
+  const key = `seen.${S.current}`;
+  const seen = store.get(key, null);
+  if (!seen) { store.set(key, { _base: new Date().toISOString() }); return { byPr: {}, list: [] }; }
+  const base = seen._base;
+  const since = new Date(Date.now() - 7 * 86400e3).toISOString();
+  const comments = await api('GET', `${R()}/issues/comments?since=${since}&sort=created&direction=desc&per_page=100`);
+  const byPr = {};
+  const list = [];
+  for (const c of comments) {
+    const num = Number((c.issue_url || '').split('/').pop());
+    const [role, who] = roleOf(c.user.login, c.body || '');
+    if (role === 'dir') continue;
+    if (new Date(c.created_at) <= new Date(seen[num] || base)) continue;
+    byPr[num] = (byPr[num] || 0) + 1;
+    list.push({ num, role, who, at: c.created_at, text: (c.body || '').replace(/<!--[\s\S]*?-->/g, '').replace(/[#*`>|]/g, ' ').replace(/-{3,}/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) });
+  }
+  return { byPr, list };
+}
+function markSeen(num) {
+  const key = `seen.${S.current}`;
+  const seen = store.get(key, { _base: new Date().toISOString() });
+  seen[num] = new Date().toISOString();
+  store.set(key, seen);
+}
+function setTitleCount(n) { document.title = n ? `(${n}) AI 스튜디오` : 'AI 스튜디오'; }
 
 // ---------- 공통 동작 ----------
 async function waitForGuard(sha, maxSec = 90) {
@@ -302,7 +332,8 @@ function needSetup() {
 views.home = async () => {
   if (needSetup()) return;
   await loadControl();
-  const [open, closed] = await Promise.all([studioPRs('open'), studioPRs('closed')]);
+  const [open, closed, unread] = await Promise.all([studioPRs('open'), studioPRs('closed'), loadUnread().catch(() => ({ byPr: {}, list: [] }))]);
+  setTitleCount(unread.list.length);
   const gptBusy = open.filter((p) => has(p, LABELS.turnGpt));
   const claudeBusy = open.filter((p) => has(p, LABELS.turnClaude));
   const col = { wait: [], run: [], need: [], approve: [], done: closed.slice(0, 15) };
@@ -322,11 +353,14 @@ views.home = async () => {
       : has(p, LABELS.stopped) ? '<span class="badge stopped">종료됨</span>'
       : p.merged_at ? '<span class="badge running">완료</span>' : p.state === 'closed' ? '<span class="badge">취소</span>' : '<span class="badge">대기</span>';
     const rounds = ((p.body || '').match(/studio:rounds=(\d+)/) || [])[1] || 0;
-    return `<button class="task" data-go="task/${p.number}"><div class="t">${esc(p.title)}</div><div class="row muted">${st}<span>협의 ${rounds}/${S.config.maxRounds}</span><span>${fmtTime(p.updated_at)}</span></div></button>`;
+    const nu = unread.byPr[p.number];
+    return `<button class="task ${nu ? 'unread' : ''}" data-go="task/${p.number}"><div class="t">${nu ? `<span class="badge new">새 ${nu}</span> ` : ''}${esc(p.title)}</div><div class="row muted">${st}<span>협의 ${rounds}/${S.config.maxRounds}</span><span>${fmtTime(p.updated_at)}</span></div></button>`;
   };
   const column = (title, list, emptyMsg) => `<div class="panel col"><h3>${title}<span class="badge">${list.length}</span></h3>${list.map(card).join('') || `<div class="empty">${emptyMsg}</div>`}</div>`;
   const agent = (name, cls, busy, idleMsg) => `<div class="panel agent"><span class="dot ${busy.length ? 'busy' : ''}"></span><div><h3>${name}</h3>${busy.length ? busy.map((p) => `<div><button class="link list" data-go="task/${p.number}" style="border:0;background:none;color:var(--accent);cursor:pointer;padding:0">#${p.number} ${esc(p.title)}</button></div>`).join('') : `<div class="muted">${idleMsg}</div>`}</div></div>`;
-  setView(`
+  const news = unread.list.length ? `<div class="panel stack news"><h3>🔔 새 소식 <span class="badge new">${unread.list.length}</span></h3>
+    ${unread.list.slice(0, 6).map((n) => `<button class="newsitem ${n.role}" data-go="task/${n.num}"><b>${esc(n.who)}</b> <span class="muted">#${n.num} · ${fmtTime(n.at)}</span><div>${esc(n.text)}</div></button>`).join('')}</div>` : '';
+  setView(`${news}
     <div class="grid cards3">
       ${agent('🧭 GPT · 기획·검수', 'gpt', gptBusy, '대기 중')}
       ${agent('🛠️ Claude · 개발', 'claude', claudeBusy, '대기 중')}
@@ -365,6 +399,7 @@ views.task = async (num) => {
   }
   for (const c of commits) items.push({ at: c.commit.author.date, login: c.author?.login || '', body: `커밋: ${c.commit.message.split('\n')[0]}`, forceRole: ['sys', `📦 커밋 · ${c.author?.login || c.commit.author.name}`], small: true });
   items.sort((a, b) => new Date(a.at) - new Date(b.at));
+  markSeen(Number(num));
   const rounds = ((pr.body || '').match(/studio:rounds=(\d+)/) || [])[1] || 0;
   const n = taskNo(pr);
   const labels = labelNames(pr).filter((l) => l !== LABELS.task).map((l) => `<span class="badge">${esc(l)}</span>`).join(' ');
@@ -390,6 +425,12 @@ views.task = async (num) => {
           return `<div class="msg ${cls}"><div class="who">${esc(who)}<time>${fmtTime(it.at)}</time></div><div class="body md">${it.small ? esc(it.body) : md(it.body)}</div></div>`;
         }).join('')}
       </div>
+      ${canApprove ? `<div class="panel stack"><h3>AI 부르기 (한 번 누르면 바로 전달)</h3>
+        <div class="quick">
+          <button class="btn big gptb" data-quick="plan" data-num="${pr.number}">🧭 GPT 기획 요청</button>
+          <button class="btn big gptb" data-quick="review" data-num="${pr.number}">🔍 GPT 검수 요청</button>
+          <button class="btn big claudeb" data-quick="claude" data-num="${pr.number}">🛠️ Claude 진행</button>
+        </div></div>` : ''}
       ${canApprove ? `<div class="composer stack">
         <div class="row"><span class="muted">보낼 대상</span>
           <div class="seg" id="target"><button data-t="gpt">GPT</button><button data-t="claude" class="on">Claude</button><button data-t="none">기록만</button></div>
@@ -657,6 +698,21 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-close-doc]')) { e.target.closest('.panel').remove(); return; }
   const doc = e.target.closest('[data-doc]');
   if (doc) { await showDoc(doc.dataset.doc, doc.dataset.ref, $(doc.dataset.target || '#docBox')); return; }
+  const quick = e.target.closest('[data-quick]');
+  if (quick) {
+    const q = quick.dataset.quick;
+    const label = { plan: 'GPT에게 기획 요청', review: 'GPT에게 검수 요청', claude: 'Claude에게 진행 요청' }[q];
+    if (!confirm(`${label}을 보낼까요?`)) return;
+    return guarded(quick, async () => {
+      const pr = await api('GET', `${R()}/pulls/${quick.dataset.num}`, null, { noCache: true });
+      const n = taskNo(pr);
+      if (q === 'plan') await sendToAgent(pr, `기획 요청 — AGENTS.md의 "기획 요청을 받았을 때" 절차에 따라 docs/specs/TEMPLATE.md 형식으로 docs/specs/task-${n}.md를 작성해 이 PR 브랜치(${pr.head.ref})에 커밋하고, 한국어로 요약 댓글을 남겨 줘.`, 'gpt');
+      else if (q === 'review') await sendToAgent(pr, `review docs/specs/task-${n}.md의 수용 기준과 docs/memory/confirmed.md 대비로 검수해 줘. 한국어로 답해 줘.`, 'gpt');
+      else await sendToAgent(pr, 'studio/prompts/claude-turn.md 절차에 따라 지금 단계를 진행해 주세요.', 'claude');
+      toast(`${label}을 보냈습니다.`);
+      route();
+    });
+  }
   const act = e.target.closest('[data-act]');
   if (!act) return;
   const a = act.dataset.act;
