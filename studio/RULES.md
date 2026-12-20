@@ -65,7 +65,7 @@
 
 모든 AI 댓글 맨 앞에 담당 표시를 붙인다.
 
-- GPT: 첫 줄 `🧭 GPT (기획·검수)`
+- GPT: 첫 줄 `🧭 GPT (기획·검수)`, 마지막 줄 `<!-- studio:agent=gpt -->` (Codex 댓글이 디렉터 계정으로 게시될 수 있어 꼭 필요)
 - Claude: 첫 줄 `🛠️ Claude (개발)` 그리고 댓글 끝에 반드시 표식 한 줄:
   - GPT에게 넘길 때: `<!-- studio:agent=claude handoff=gpt -->`
   - 디렉터 승인 요청: `<!-- studio:agent=claude handoff=director -->`

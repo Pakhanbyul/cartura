@@ -177,7 +177,7 @@ async function studioPRs(state = 'open') {
 // 누가 쓴 글인지 판별
 function roleOf(login = '', body = '') {
   const gpt = (S.config.gptLogins || []).map((s) => s.toLowerCase());
-  if (gpt.includes(login.toLowerCase()) || /codex/i.test(login)) return ['gpt', '🧭 GPT · 기획·검수'];
+  if (gpt.includes(login.toLowerCase()) || /codex/i.test(login) || /^\s*🧭\s*GPT/.test(body) || /studio:agent=gpt/.test(body)) return ['gpt', '🧭 GPT · 기획·검수'];
   if (/studio:agent=claude/.test(body)) return ['claude', '🛠️ Claude · 개발'];
   if (/^🤖 스튜디오 자동화/.test(body) || /\[bot\]$/.test(login)) return ['sys', '🤖 자동화'];
   if (S.me && login === S.me.login) return ['dir', '🎬 디렉터(나)'];

@@ -9,7 +9,7 @@
 1. `docs/memory/` 전체와 `docs/tasks/task-<번호>.md`를 읽는다.
 2. `docs/specs/TEMPLATE.md` 형식으로 `docs/specs/task-<번호>.md`를 작성해 **현재 PR 브랜치에 커밋**한다. `src/`는 수정하지 않는다.
 3. 확정 기획(`docs/memory/confirmed.md`)과 충돌하면 기획안의 "확정 기획 변경 제안" 절에 적고, 임의로 바꾸지 않는다.
-4. PR에 댓글로 요약을 남긴다. 첫 줄은 `🧭 GPT (기획·검수)`.
+4. PR에 댓글로 요약을 남긴다. 첫 줄은 반드시 `🧭 GPT (기획·검수)`, 마지막 줄은 `<!-- studio:agent=gpt -->` (자동화가 GPT 댓글을 알아보는 표식).
 
 ## 수정 요청을 받았을 때 (Claude의 `@codex` 댓글)
 
