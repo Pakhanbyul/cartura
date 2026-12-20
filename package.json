@@ -1,0 +1,11 @@
+{
+  "name": "cartura",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "카르투라(Cartura) — AI 스튜디오 프로젝트",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\" \".github/scripts/*.test.mjs\""
+  },
+  "engines": { "node": ">=20" }
+}

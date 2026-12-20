@@ -1,0 +1,11 @@
+{
+  "state": "running",
+  "maxRounds": 5,
+  "maxHandoffsPerDay": 30,
+  "maxChangedFiles": 25,
+  "stallHours": 6,
+  "repeatThreshold": 0.85,
+  "gptLogins": ["chatgpt-codex-connector[bot]", "chatgpt-codex-connector"],
+  "protectedPaths": [".github/", "studio/", "AGENTS.md", "CLAUDE.md", "docs/memory/confirmed.md"],
+  "counters": { "date": "", "handoffs": 0 }
+}

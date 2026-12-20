@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cartura</title></head>
+<body>
+  <h1>Cartura (개발 중)</h1>
+  <p>게임 빌드가 여기에 표시됩니다. 엔진이 정해지면 Claude가 이 파일을 교체합니다.</p>
+  <script type="module">
+    import { createRng, weightedPick } from './src/core/rng.js';
+    const rng = createRng(Date.now());
+    document.body.insertAdjacentHTML('beforeend', `<p>테스트 소환: ${weightedPick([{id:'일반',weight:90},{id:'희귀',weight:10}], rng)}</p>`);
+  </script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; connect-src https://api.github.com; img-src 'self' data: https://avatars.githubusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="theme-color" content="#14161c" />
+  <title>AI 스튜디오</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="data:," />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">AI 스튜디오</div>
+    <select id="projectSelect" aria-label="프로젝트 선택"></select>
+    <span id="stateBadge" class="badge">-</span>
+    <div class="controls">
+      <button id="btnResume" class="btn small ok" title="시작·재개">▶ 재개</button>
+      <button id="btnPause" class="btn small warn" title="일시정지">⏸ 정지</button>
+      <button id="btnStop" class="btn small danger" title="강제 종료">■ 종료</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button data-view="home" class="active"><span>🏠</span>현황</button>
+    <button data-view="new"><span>＋</span>새 작업</button>
+    <button data-view="files"><span>📁</span>문서</button>
+    <button data-view="changes"><span>🔀</span>변경</button>
+    <button data-view="reports"><span>📝</span>보고서</button>
+    <button data-view="usage"><span>📊</span>사용량</button>
+    <button data-view="settings"><span>⚙️</span>설정</button>
+  </nav>
+
+  <main id="view"></main>
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

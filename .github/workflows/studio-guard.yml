@@ -1,0 +1,24 @@
+# 승인 필수 변경(보호 파일 수정, 파일 삭제, 대규모 변경)을 감지하면 자동 진행을 멈춘다.
+# pull_request_target: 메인 브랜치의 이 파일이 실행되므로 AI가 PR에서 규칙을 고쳐도 무력화되지 않는다. PR 코드는 실행하지 않는다.
+name: studio-guard
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled]
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  statuses: write
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - run: node .github/scripts/studio.mjs guard
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
