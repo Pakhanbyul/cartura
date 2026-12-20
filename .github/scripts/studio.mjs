@@ -100,11 +100,17 @@ export function similarity(a, b) {
   return inter / (A.size + B.size - inter);
 }
 
+export function isGptBody(body = '') {
+  return /^\s*🧭\s*GPT/.test(body) || /<!--\s*studio:agent=gpt\s*-->/.test(body);
+}
+
 // 이벤트를 분류한다: 누가 차례를 끝냈는가
 export function classify({ actor, body, owner, config }) {
   const logins = (config.gptLogins || []).map((s) => s.toLowerCase());
   if (actor && logins.includes(actor.toLowerCase())) return 'gpt-done';
   if (actor && owner && actor.toLowerCase() === owner.toLowerCase()) {
+    // Codex가 디렉터 계정 이름으로 댓글을 다는 경우: 첫 줄 머리표나 표식으로 GPT를 구분한다
+    if (isGptBody(body)) return 'gpt-done';
     const h = parseClaudeMarker(body);
     if (h === 'gpt') return 'claude-to-gpt';
     if (h === 'director') return 'claude-to-director';
@@ -270,7 +276,7 @@ export async function runRelay({ gh, repo, owner, eventName, event, now = new Da
     const comments = await gh('GET', `/repos/${repo}/issues/${prNumber}/comments?per_page=100`);
     const reviews = await gh('GET', `/repos/${repo}/pulls/${prNumber}/reviews?per_page=100`);
     prevGptBodies = [...comments, ...reviews]
-      .filter((c) => logins.includes((c.user?.login || '').toLowerCase()))
+      .filter((c) => logins.includes((c.user?.login || '').toLowerCase()) || isGptBody(c.body || ''))
       .map((c) => c.body || '')
       .filter((b) => b && b !== body);
   }

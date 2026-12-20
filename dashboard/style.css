@@ -96,6 +96,19 @@ label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px
 .toast { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); background: #222; color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 50; max-width: 90vw; }
 .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
 
+
+/* 새 소식 · AI 부르기 */
+.badge.new { background: #e5484d; color: #fff; font-weight: 700; }
+.task.unread { border-color: #e5484d; }
+.news { border-color: #f3b0b2; }
+.newsitem { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 10px; cursor: pointer; }
+.newsitem.gpt { border-left: 4px solid var(--gpt); } .newsitem.claude { border-left: 4px solid var(--claude); } .newsitem.sys { border-left: 4px solid var(--sys); }
+.newsitem div { font-size: 14px; margin-top: 2px; }
+.quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.btn.big { padding: 14px 10px; font-size: 16px; font-weight: 600; border-radius: 12px; }
+.btn.gptb { background: var(--gpt-bg); color: var(--gpt); border-color: var(--gpt); }
+.btn.claudeb { background: var(--claude-bg); color: var(--claude); border-color: var(--claude); }
+
 @media (max-width: 900px) {
   .board { grid-template-columns: 1fr; }
   .cards3 { grid-template-columns: 1fr; }
@@ -109,4 +122,10 @@ label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px
   .controls .btn { padding: 4px 8px; }
   #projectSelect { max-width: 34vw; }
   .msg { max-width: 100%; }
+  body { font-size: 16px; }
+  .btn { min-height: 44px; }
+  .btn.small { min-height: 36px; }
+  textarea, input[type=text], input[type=password], input[type=number], select { font-size: 16px; }
+  .quick { grid-template-columns: 1fr; }
+  .seg button { padding: 10px 14px; }
 }

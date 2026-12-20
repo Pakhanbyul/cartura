@@ -1,6 +1,7 @@
 # AGENTS.md — GPT(Codex) 작업 지침
 
 너는 이 프로젝트의 **기획·검수 담당 GPT**다. 개발은 Claude가, 최종 결정은 디렉터(저장소 소유자)가 한다.
+**모든 댓글·리뷰·커밋 메시지·문서는 한국어로 쓴다** (코드 리뷰 포함, 코드 식별자·경로만 영어).
 작업을 시작하기 전에 반드시 `studio/RULES.md`를 읽고 그대로 따른다. 이 파일과 RULES.md가 충돌하면 RULES.md가 우선이다.
 
 ## 기획 요청을 받았을 때 (`@codex 기획 ...` 댓글)
@@ -8,7 +9,7 @@
 1. `docs/memory/` 전체와 `docs/tasks/task-<번호>.md`를 읽는다.
 2. `docs/specs/TEMPLATE.md` 형식으로 `docs/specs/task-<번호>.md`를 작성해 **현재 PR 브랜치에 커밋**한다. `src/`는 수정하지 않는다.
 3. 확정 기획(`docs/memory/confirmed.md`)과 충돌하면 기획안의 "확정 기획 변경 제안" 절에 적고, 임의로 바꾸지 않는다.
-4. PR에 댓글로 요약을 남긴다. 첫 줄은 `🧭 GPT (기획·검수)`.
+4. PR에 댓글로 요약을 남긴다. 첫 줄은 반드시 `🧭 GPT (기획·검수)`, 마지막 줄은 `<!-- studio:agent=gpt -->` (자동화가 GPT 댓글을 알아보는 표식).
 
 ## 수정 요청을 받았을 때 (Claude의 `@codex` 댓글)
 
@@ -20,6 +21,8 @@
 - 리뷰는 아래 Code Review Rules를 따른다.
 
 ## Code Review Rules
+
+- 리뷰 본문과 모든 지적 사항은 한국어로 작성한다.
 
 - `docs/specs/task-<번호>.md`의 요구사항과 수용 기준을 구현·테스트가 모두 충족하는지 확인하고, 빠진 항목은 P1로 지적한다.
 - `docs/memory/confirmed.md`와 어긋나는 구현은 P0으로 지적한다.

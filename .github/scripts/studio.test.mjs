@@ -72,6 +72,8 @@ test('이벤트 분류: GPT, Claude 표식, 디렉터 일반 댓글', () => {
   assert.equal(classify({ actor: OWNER, body: '<!-- studio:agent=claude handoff=gpt -->', owner: OWNER, config }), 'claude-to-gpt');
   assert.equal(classify({ actor: OWNER, body: '<!-- studio:agent=claude handoff=director -->', owner: OWNER, config }), 'claude-to-director');
   assert.equal(classify({ actor: OWNER, body: '그냥 디렉터 의견', owner: OWNER, config }), 'ignore');
+  assert.equal(classify({ actor: OWNER, body: '🧭 GPT (기획·검수)\n기획안을 커밋했습니다.', owner: OWNER, config }), 'gpt-done');
+  assert.equal(classify({ actor: OWNER, body: '요약\n<!-- studio:agent=gpt -->', owner: OWNER, config }), 'gpt-done');
   assert.equal(classify({ actor: 'stranger', body: '<!-- studio:agent=claude handoff=gpt -->', owner: OWNER, config }), 'ignore');
 });
 
