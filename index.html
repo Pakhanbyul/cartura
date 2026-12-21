@@ -1,13 +1,53 @@
 <!doctype html>
 <html lang="ko">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cartura</title></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cartura · 5초 전투 시제품</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#171929;color:#fff3d2;font:15px system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#game{max-width:480px;margin:0 auto;min-height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 10px calc(10px + env(safe-area-inset-bottom))}
+header{display:flex;gap:10px;align-items:center;padding:8px 0}
+header b{font-size:15px}
+#timer{flex:1;height:18px;background:#333751;border-radius:9px;position:relative;overflow:hidden}
+#timer i{position:absolute;inset:0 auto 0 0;background:#ffc762;transition:width .05s linear}
+#timer span{position:relative;display:block;text-align:center;font-size:12px;line-height:18px;color:#171929;font-weight:700}
+canvas{width:100%;aspect-ratio:360/216;image-rendering:pixelated;border-radius:10px;background:#2a2f4a;display:block}
+#msg{min-height:2.6em;margin:8px 2px 4px;font-size:14px}
+#hand{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.card{background:#fff3d2;color:#231f34;border-radius:10px;padding:8px 6px 6px;text-align:center;display:flex;flex-direction:column;gap:2px}
+.card b{font-size:26px;line-height:1}
+.card.cA{background:#cee5ff}.card.cB{background:#fff0cc}.card.cC{background:#d0efd8}.card.cD{background:#ead6ff}
+[data-phase=battle] .card{opacity:.55}
+button{font:inherit;color:inherit;border:0;border-radius:10px;touch-action:manipulation;cursor:pointer;min-height:44px}
+button:disabled{opacity:.45;cursor:default}
+.card button{background:#231f34;color:#fff3d2;margin-top:4px;font-size:14px}
+#preview{margin:10px 2px 2px;font-weight:600;color:#ffc762}
+#swaps{font-size:12px;opacity:.7;margin:0 2px 8px;min-height:1.2em}
+#fight{width:100%;background:#ffc762;color:#171929;font-weight:800;font-size:20px;min-height:56px}
+#end{display:flex;gap:8px;margin-top:8px}
+#end button{flex:1;min-height:56px;font-weight:700;font-size:17px;background:#333751}
+#end .shop{background:#d9a441;color:#231f34}#end .event{background:#6a8be0;color:#fff}
+#end .retry{background:#ffc762;color:#171929}
+[data-phase=advance] :is(#fight,#hand,#preview,#swaps),[data-phase=doors] :is(#fight,#hand,#preview,#swaps),[data-phase=door] :is(#fight,#hand,#preview,#swaps),[data-phase=defeat] :is(#fight,#hand,#preview,#swaps){display:none}
+</style>
+</head>
 <body>
-  <h1>Cartura (개발 중)</h1>
-  <p>게임 빌드가 여기에 표시됩니다. 엔진이 정해지면 Claude가 이 파일을 교체합니다.</p>
-  <script type="module">
-    import { createRng, weightedPick } from './src/core/rng.js';
-    const rng = createRng(Date.now());
-    document.body.insertAdjacentHTML('beforeend', `<p>테스트 소환: ${weightedPick([{id:'일반',weight:90},{id:'희귀',weight:10}], rng)}</p>`);
-  </script>
+<main id="game" data-phase="prep">
+  <header><b id="turn">턴 1</b><div id="timer"><i></i><span></span></div><b id="gold">0 G</b></header>
+  <canvas aria-label="전장"></canvas>
+  <p id="msg"></p>
+  <section id="hand"></section>
+  <p id="preview"></p>
+  <p id="swaps"></p>
+  <button id="fight" data-act="fight">전투</button>
+  <div id="end"></div>
+</main>
+<script type="module">
+  import { mount } from './src/battle/ui.js';
+  const seed = Number(new URLSearchParams(location.search).get('seed')) || undefined;
+  mount(document.querySelector('#game'), { seed });
+</script>
 </body>
 </html>
