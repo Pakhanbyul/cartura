@@ -209,13 +209,6 @@ function endSegment(s) {
   s.swapsLeft = SWAPS_PER_TURN;
 }
 
-// 시험용: 구간 길이 변경. 진행 중인 구간이 바뀌지 않도록 준비 단계에서만 허용한다.
-export function setSegmentMs(s, ms) {
-  if (s.phase !== 'prep' || !(Number.isFinite(ms) && ms >= 1000 && ms <= 60000)) return false;
-  s.segmentMs = ms;
-  return true;
-}
-
 export function chooseDoor(s, index) {
   if (s.phase !== 'doors' || !s.doors[index]) return false;
   s.chosenDoor = s.doors[index];
