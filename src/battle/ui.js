@@ -1,6 +1,6 @@
 // task-4 전투 시제품 화면. 판정은 battle.js가 하고 여기서는 그리기·입력만 담당한다.
 import * as B from './battle.js';
-import { HEROES, SEGMENT_MS, ADVANCE_MS, VICTORY_GOLD } from './config.js';
+import { HEROES, SEGMENT_MS, SEGMENT_CHOICES, ADVANCE_MS, VICTORY_GOLD } from './config.js';
 import { loadHeroes, drawHero } from '../../assets/heroes/sprites.js';
 
 const W = 360, H = 216, GROUND = 150, WALK_DIST = 70;
@@ -14,7 +14,9 @@ export async function mount(root, { seed } = {}) {
   const ctx = canvas.getContext('2d');
   canvas.width = W; canvas.height = H;
   const sheet = await loadHeroes();
-  let s = B.createBattle({ seed: seed ?? (Date.now() % 2 ** 31) });
+  let savedSeg;
+  try { savedSeg = Number(localStorage.getItem('cartura.segmentMs')); } catch {}
+  let s = B.createBattle({ seed: seed ?? (Date.now() % 2 ** 31), segmentMs: SEGMENT_CHOICES.includes(savedSeg) ? savedSeg : SEGMENT_MS });
 
   // ── 입력 ──
   root.addEventListener('click', (e) => {
@@ -25,6 +27,9 @@ export async function mount(root, { seed } = {}) {
     else if (act === 'fight') B.startBattle(s);
     else if (act === 'door') B.chooseDoor(s, Number(btn.dataset.i));
     else if (act === 'retry') s = B.restart(s);
+    else if (act === 'seg' && B.setSegmentMs(s, Number(btn.dataset.ms))) {
+      try { localStorage.setItem('cartura.segmentMs', btn.dataset.ms); } catch {}
+    }
     renderPanel();
   });
 
@@ -58,6 +63,8 @@ export async function mount(root, { seed } = {}) {
         <b>${c}</b><span>${HEROES[c].name}</span>
         <button data-act="swap" data-i="${i}" ${prep && s.swapsLeft > 0 ? '' : 'disabled'}>교체</button>
       </div>`).join('');
+    $('#seg').innerHTML = '구간 ' + SEGMENT_CHOICES.map((ms) =>
+      `<button data-act="seg" data-ms="${ms}" aria-pressed="${ms === s.segmentMs}" ${prep ? '' : 'disabled'}>${ms / 1000}초</button>`).join('');
     const m = B.preview(s);
     $('#preview').textContent = m.summons.length
       ? `${HEROES[m.card].name} ${m.count}장 일치 → 1성 ${HEROES[m.card].name} ${m.summons.length}명 소환`
@@ -88,7 +95,7 @@ export async function mount(root, { seed } = {}) {
 
   function updateTimer() {
     const left = B.segmentRemaining(s);
-    $('#timer i').style.width = `${(left / SEGMENT_MS) * 100}%`;
+    $('#timer i').style.width = `${(left / s.segmentMs) * 100}%`;
     $('#timer span').textContent = s.phase === 'battle' ? `${(left / 1000).toFixed(1)}초` : s.phase === 'prep' ? '정지' : '';
   }
 

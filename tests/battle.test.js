@@ -264,3 +264,18 @@ test('공격자가 효과 시점 전에 쓰러지면 피해가 취소된다', ()
   run(s, 400, 1);
   assert.equal(target.hp, hp, '기사 피해가 들어가지 않음');
 });
+
+test('구간 길이는 준비 중에만 바꿀 수 있고 다시 시험해도 유지된다', () => {
+  const s = B.createBattle({ seed: 30 });
+  assert.equal(s.segmentMs, SEGMENT_MS);
+  assert.equal(B.setSegmentMs(s, 6000), true);
+  assert.equal(B.setSegmentMs(s, 0), false);
+  B.startBattle(sturdy(s));
+  assert.equal(B.setSegmentMs(s, 10000), false, '전투 중 변경 불가');
+  run(s, 5999, 1);
+  assert.equal(s.phase, 'battle');
+  B.advance(s, 1);
+  assert.equal(s.phase, 'prep');
+  s.phase = 'defeat';
+  assert.equal(B.restart(s, 1).segmentMs, 6000);
+});

@@ -9,8 +9,9 @@ import {
 
 // phase: prep(준비, 시간 정지) → battle(자동전투) → prep … → advance(승리 후 전진) → doors(문 선택) → door(선택 결과)
 //        또는 defeat(패배)
-export function createBattle({ seed = 1, gold = 0 } = {}) {
+export function createBattle({ seed = 1, gold = 0, segmentMs = SEGMENT_MS } = {}) {
   const s = {
+    segmentMs, // 자동전투 구간 길이. 기본값은 config.js SEGMENT_MS
     rng: createRng(seed),
     phase: 'prep',
     turn: 1,
@@ -92,8 +93,8 @@ export function startBattle(s) {
 }
 
 export function segmentRemaining(s) {
-  if (s.phase !== 'battle') return SEGMENT_MS;
-  return SEGMENT_MS - (s.clock - s.segmentStart);
+  if (s.phase !== 'battle') return s.segmentMs;
+  return s.segmentMs - (s.clock - s.segmentStart);
 }
 
 export function advance(s, dtMs) {
@@ -107,7 +108,7 @@ export function advance(s, dtMs) {
 }
 
 function stepBattle(s, dt) {
-  const segmentEnd = s.segmentStart + SEGMENT_MS;
+  const segmentEnd = s.segmentStart + s.segmentMs;
   const target = Math.min(s.clock + dt, segmentEnd);
   for (;;) {
     const ev = nextEvent(s, target);
@@ -208,6 +209,13 @@ function endSegment(s) {
   s.swapsLeft = SWAPS_PER_TURN;
 }
 
+// 시험용: 구간 길이 변경. 진행 중인 구간이 바뀌지 않도록 준비 단계에서만 허용한다.
+export function setSegmentMs(s, ms) {
+  if (s.phase !== 'prep' || !(Number.isFinite(ms) && ms >= 1000 && ms <= 60000)) return false;
+  s.segmentMs = ms;
+  return true;
+}
+
 export function chooseDoor(s, index) {
   if (s.phase !== 'doors' || !s.doors[index]) return false;
   s.chosenDoor = s.doors[index];
@@ -218,5 +226,5 @@ export function chooseDoor(s, index) {
 // 다시 시험: 패배 또는 문 선택 후 새 전투. 골드는 유지한다(시제품 표시용).
 export function restart(s, seed) {
   if (s.phase !== 'defeat' && s.phase !== 'door') return s;
-  return createBattle({ seed: seed ?? Math.floor(s.rng() * 2 ** 31), gold: s.gold });
+  return createBattle({ seed: seed ?? Math.floor(s.rng() * 2 ** 31), gold: s.gold, segmentMs: s.segmentMs });
 }

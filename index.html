@@ -13,6 +13,9 @@ header b{font-size:15px}
 #timer{flex:1;height:18px;background:#333751;border-radius:9px;position:relative;overflow:hidden}
 #timer i{position:absolute;inset:0 auto 0 0;background:#ffc762;transition:width .05s linear}
 #timer span{position:relative;display:block;text-align:center;font-size:12px;line-height:18px;color:#171929;font-weight:700}
+#seg{display:flex;gap:4px;align-items:center;font-size:12px;opacity:.85;margin-bottom:6px}
+#seg button{flex:1;min-height:32px;background:#333751;font-size:13px}
+#seg [aria-pressed=true]{background:#ffc762;color:#171929;font-weight:700}
 canvas{width:100%;aspect-ratio:360/216;image-rendering:pixelated;border-radius:10px;background:#2a2f4a;display:block}
 #msg{min-height:2.6em;margin:8px 2px 4px;font-size:14px}
 #hand{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
@@ -36,6 +39,7 @@ button:disabled{opacity:.45;cursor:default}
 <body>
 <main id="game" data-phase="prep">
   <header><b id="turn">턴 1</b><div id="timer"><i></i><span></span></div><b id="gold">0 G</b></header>
+  <nav id="seg"></nav>
   <canvas aria-label="전장"></canvas>
   <p id="msg"></p>
   <section id="hand"></section>
