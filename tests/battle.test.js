@@ -7,6 +7,8 @@ import { createRng } from '../src/core/rng.js';
 
 const run = (s, ms, step = 10) => { for (let t = 0; t < ms; t += step) B.advance(s, Math.min(step, ms - t)); };
 const runBattle = (s, maxMs = 20000) => { for (let t = 0; t < maxMs && s.phase === 'battle'; t += 10) B.advance(s, 10); };
+// 시간 경계 테스트용: 구간 안에서 승패가 나지 않게 체력을 크게 둔다
+const sturdy = (s) => { for (const u of [...s.allies, ...s.enemies]) { u.hp = u.maxHp = 1e6; } return s; };
 const hpSnapshot = (s) => [...s.allies, ...s.enemies].map((u) => u.hp);
 
 // ── 검증 기준 1: 준비 단계 ──
@@ -24,7 +26,7 @@ test('매 턴 A~D 중 새 카드 3장을 제시한다', () => {
   const s = B.createBattle({ seed: 5 });
   assert.equal(s.hand.length, HAND_SIZE);
   for (const c of s.hand) assert.ok('ABCD'.includes(c));
-  B.startBattle(s);
+  B.startBattle(sturdy(s));
   run(s, SEGMENT_MS);
   assert.equal(s.phase, 'prep');
   assert.equal(s.turn, 2);
@@ -101,11 +103,11 @@ test('전투 버튼 연타: 중복 소환·중복 진행 없음', () => {
   assert.equal(s.clock, 50, '한 번의 advance는 한 번만 시간을 더한다');
 });
 
-// ── 검증 기준 3: 5초 구간 ──
-test('양측 생존 시 5,000ms 직전에는 전투 중, 도달하면 준비로 돌아온다', () => {
+// ── 검증 기준 3: 자동전투 구간 (SEGMENT_MS) ──
+test('양측 생존 시 구간 끝 1ms 전에는 전투 중, 도달하면 준비로 돌아온다', () => {
   const s = B.createBattle({ seed: 7 });
   s.hand = ['A', 'B', 'C'];
-  B.startBattle(s);
+  B.startBattle(sturdy(s));
   run(s, SEGMENT_MS - 1, 1);
   assert.equal(s.phase, 'battle');
   assert.equal(B.segmentRemaining(s), 1);
@@ -114,20 +116,20 @@ test('양측 생존 시 5,000ms 직전에는 전투 중, 도달하면 준비로 
   assert.equal(s.clock, SEGMENT_MS);
 });
 
-test('구간 경계를 넘는 큰 진행도 5,000ms에서 정확히 멈춘다', () => {
+test('구간 경계를 넘는 큰 진행도 구간 끝에서 정확히 멈춘다', () => {
   const s = B.createBattle({ seed: 7 });
   s.hand = ['A', 'B', 'C'];
-  B.startBattle(s);
+  B.startBattle(sturdy(s));
   run(s, SEGMENT_MS - 30, 10);
   B.advance(s, MAX_STEP_MS);
   assert.equal(s.phase, 'prep');
   assert.equal(s.clock, SEGMENT_MS);
 });
 
-test('정지 후 재개하면 같은 상태에서 다음 5초가 이어진다', () => {
+test('정지 후 재개하면 같은 상태에서 다음 구간이 이어진다', () => {
   const s = B.createBattle({ seed: 8 });
   s.hand = ['A', 'B', 'C'];
-  B.startBattle(s);
+  B.startBattle(sturdy(s));
   run(s, SEGMENT_MS);
   const hp = hpSnapshot(s);
   run(s, 30000); // 준비 시간은 얼마든지 길어도 된다

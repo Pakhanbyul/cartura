@@ -1,6 +1,6 @@
 // task-4 전투 시제품 수치. 모두 시험값이며 정식 밸런스가 아니다.
 // 구간 길이는 이 한 곳에서만 조정한다 (docs/specs/task-4.md 검증 기준 3).
-export const SEGMENT_MS = 5000;
+export const SEGMENT_MS = 10000;
 
 // 한 번의 advance 호출이 진행할 수 있는 최대 시간.
 // 백그라운드 복귀 등으로 큰 경과 시간이 들어와도 여러 턴이 한꺼번에 지나가지 않게 한다.
