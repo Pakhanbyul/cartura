@@ -1,184 +1,185 @@
-// task-4 7초 전투 판정 (검증 기준 4)
+// task-4 1단계: 직접 배치·순차 진입·연속 자동전투 검증
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as B from '../src/battle/battle.js';
-import { SEGMENT_MS, MAX_STEP_MS, VICTORY_GOLD, ADVANCE_MS, START_GOLD } from '../src/battle/config.js';
+import { BATTLE_LIMIT_MS, MAX_STEP_MS, VICTORY_GOLD, START_GOLD, WAVES } from '../src/battle/config.js';
 
-const run = (s, ms, step = 10) => { for (let t = 0; t < ms; t += step) B.advance(s, Math.min(step, ms - t)); };
-const runBattle = (s, maxMs = 20000) => { for (let t = 0; t < maxMs && s.phase === 'battle'; t += 10) B.advance(s, 10); };
-// 시간 경계 테스트용: 구간 안에서 승패가 나지 않게 체력을 크게 둔다
-const sturdy = (s) => { for (const u of [...s.allies, ...s.enemies]) { u.hp = u.maxHp = 1e6; } return s; };
-const hpSnapshot = (s) => [...s.allies, ...s.enemies].map((u) => u.hp);
+const run = (s, ms) => { for (let t = 0; t < ms && s.phase === 'battle'; t += 100) B.advance(s, 100); return s; };
+const toEnd = (s) => { while (s.phase === 'battle') B.advance(s, 100); return s; };
+const toDoors = (s) => { toEnd(s); while (['return', 'advance'].includes(s.phase)) B.advance(s, 100); return s; };
+// 아무도 피해를 주지 못하게 만들어 시간만 흐르게 한다
+const pacify = (s) => { for (const u of s.allies) { u.atk = 0; u.heal = 0; } };
+const totalUnits = WAVES.reduce((a, w) => a + w.units.length, 0);
 
-test('자동전투 구간은 디렉터 확정값 7,000ms', () => {
-  assert.equal(SEGMENT_MS, 7000);
-  assert.equal(B.createBattle().segmentMs, 7000);
-});
-
-test('준비 중에는 전투 시간·체력·공격이 멈추고 카드·골드가 남는다', () => {
-  const s = B.createBattle({ seed: 3, scenario: 'storage5' });
-  const before = { clock: s.clock, hp: hpSnapshot(s), gold: s.gold, cards: s.storage.length };
-  run(s, 20000);
+test('준비 중에는 시간·체력·공격이 멈추고 적이 보이지 않는다', () => {
+  const s = B.createBattle({ seed: 3 });
+  const hp = s.allies.map((u) => u.hp);
+  for (let i = 0; i < 50; i++) B.advance(s, 100);
   assert.equal(s.phase, 'prep');
-  assert.equal(s.clock, before.clock);
-  assert.deepEqual(hpSnapshot(s), before.hp);
-  assert.equal(s.gold, before.gold);
-  assert.equal(s.storage.length, before.cards);
-});
-
-test('양측 생존 시 7,000ms 1ms 전에는 전투 중, 도달하면 준비로 돌아온다', () => {
-  const s = B.createBattle({ seed: 7 });
-  B.startBattle(sturdy(s));
-  run(s, SEGMENT_MS - 1, 1);
-  assert.equal(s.phase, 'battle');
-  assert.equal(B.segmentRemaining(s), 1);
-  B.advance(s, 1);
-  assert.equal(s.phase, 'prep');
-  assert.equal(s.clock, SEGMENT_MS);
-  assert.equal(s.turn, 2);
-});
-
-test('구간 경계를 넘는 큰 진행도 구간 끝에서 정확히 멈춘다', () => {
-  const s = B.createBattle({ seed: 7 });
-  B.startBattle(sturdy(s));
-  run(s, SEGMENT_MS - 30, 10);
-  B.advance(s, MAX_STEP_MS);
-  assert.equal(s.phase, 'prep');
-  assert.equal(s.clock, SEGMENT_MS);
-});
-
-test('7초 정지 후 카드와 골드는 그대로이고 무료로 지급되지 않는다', () => {
-  const s = B.createBattle({ seed: 8, scenario: 'storage5' });
-  const cards = s.storage.map((c) => c.id);
-  B.startBattle(sturdy(s));
-  run(s, SEGMENT_MS);
-  assert.equal(s.phase, 'prep');
-  assert.equal(s.gold, START_GOLD);
-  assert.deepEqual(s.storage.map((c) => c.id), cards);
-  assert.equal(s.waiting.length, 0);
-});
-
-test('정지 후 재개하면 같은 상태에서 다음 구간이 이어진다', () => {
-  const s = B.createBattle({ seed: 8 });
-  B.startBattle(sturdy(s));
-  run(s, SEGMENT_MS);
-  const hp = hpSnapshot(s);
-  run(s, 30000);
-  assert.deepEqual(hpSnapshot(s), hp);
-  B.startBattle(s);
-  assert.equal(s.segmentStart, SEGMENT_MS);
-  B.advance(s, 10);
-  assert.equal(s.clock, SEGMENT_MS + 10);
-});
-
-test('전투 버튼 연타: 한 번만 시작하고 시간이 중복으로 흐르지 않는다', () => {
-  const s = B.createBattle({ seed: 6 });
-  assert.equal(B.startBattle(s), true);
-  for (let i = 0; i < 10; i++) assert.equal(B.startBattle(s), false);
-  B.advance(s, 50);
-  assert.equal(s.clock, 50);
-});
-
-test('백그라운드 복귀(큰 경과 시간)에도 한 번에 최대 100ms만 진행한다', () => {
-  const s = B.createBattle({ seed: 10 });
-  B.startBattle(s);
-  B.advance(s, 60 * 60 * 1000);
-  assert.equal(s.clock, MAX_STEP_MS);
-  assert.equal(s.turn, 1);
-  assert.equal(s.phase, 'battle');
-});
-
-test('잘못된 경과 시간(음수·NaN)은 무시한다', () => {
-  const s = B.createBattle({ seed: 10 });
-  B.startBattle(s);
-  B.advance(s, -500);
-  B.advance(s, NaN);
   assert.equal(s.clock, 0);
+  assert.deepEqual(s.allies.map((u) => u.hp), hp);
+  assert.equal(s.enemies.length, 0, '준비 중 적 비공개');
+  assert.equal(s.spawns.length, totalUnits);
+  assert.equal(s.pending.length, 0);
 });
 
-test('전투 중에는 준비 조작이 모두 거부된다', () => {
-  const s = B.createBattle({ seed: 11, scenario: 'storage5' });
+test('7초가 지나도 멈추지 않고 승패까지 연속 진행한다 (7초 정지 회귀)', () => {
+  const s = B.createBattle({ seed: 3, scenario: 'knightPriest' });
   B.startBattle(s);
-  const [p, w] = s.storage;
+  run(s, 7200);
+  assert.equal(s.phase, 'battle');
+  assert.ok(s.clock >= 7200);
+  toEnd(s);
+  assert.notEqual(s.phase, 'prep');
+});
+
+test('전투 시작 연타는 한 번만 처리하고, 백그라운드 복귀는 100ms까지만 진행', () => {
+  const s = B.createBattle({ seed: 3 });
+  assert.equal(B.startBattle(s), true);
+  assert.equal(B.startBattle(s), false);
+  B.advance(s, 1_000_000);
+  assert.equal(s.clock, MAX_STEP_MS);
+  B.advance(s, NaN); B.advance(s, -500); B.advance(s, 'x');
+  assert.equal(s.clock, MAX_STEP_MS);
+});
+
+test('전투 중에는 구매·합성·장착·투입·재배치를 막는다', () => {
+  const s = B.createBattle({ seed: 3, scenario: 'storage5' });
+  const [p, w, , , g] = s.storage;
+  B.startBattle(s);
+  const gold = s.gold;
   assert.equal(B.buyPack(s), null);
-  assert.equal(B.craft(s, p.id, w.id), null);
   assert.equal(B.sell(s, p.id), false);
-  assert.equal(B.pickAlly(s, s.allies[0].id), false);
+  assert.equal(B.combine(s, p.id, w.id), null);
+  const knight = B.heroes(s)[0];
+  assert.equal(B.equip(s, g.id, knight.id), false);
+  assert.equal(B.moveUnit(s, knight.id, { c: 1, r: 0 }), false);
+  assert.equal(B.swapUnits(s, knight.id, B.commander(s).id), false);
+  assert.equal(B.tapUnit(s, knight.id), false);
+  assert.equal(s.gold, gold);
+  assert.equal(s.storage.length, 5);
+});
+
+test('배치한 칸에서 출발한다', () => {
+  const s = B.createBattle({ seed: 3 });
+  const k = B.heroes(s)[0];
+  assert.equal(B.moveUnit(s, k.id, { c: 1, r: 3 }), true);
+  B.startBattle(s);
+  const p = B.cellPos({ c: 1, r: 3 });
+  assert.deepEqual([k.x, k.y], [p.x, p.y]);
+});
+
+test('적은 화면 밖에서 여러 무리로 차례로 진입한다', () => {
+  const s = B.createBattle({ seed: 3, scenario: 'fullField' });
+  B.startBattle(s);
+  B.advance(s, 40);
+  assert.ok(s.enemies.length >= 1 && s.enemies.length < totalUnits);
+  assert.ok(s.enemies.every((e) => e.x > 360), '오른쪽 화면 밖에서 출발');
+  assert.ok(new Set(s.spawns.map((x) => x.wave)).size >= 2, '후속 무리 예약');
+});
+
+test('진입 전·중간 공백에는 승리하지 않는다', () => {
+  const s = B.createBattle({ seed: 3, scenario: 'fullField' });
+  B.startBattle(s);
+  run(s, 1000);
+  for (const e of s.enemies) { e.alive = false; e.diedAt = s.clock; } // 첫 무리 전멸
+  run(s, 1000);
+  assert.ok(s.clock < WAVES[1].at);
+  assert.equal(s.phase, 'battle', '후속 진입이 남아 있으면 계속');
   assert.equal(s.gold, START_GOLD);
 });
 
-test('적 전멸 시 남은 시간을 기다리지 않고 즉시 승리, 골드 1회', () => {
-  const s = B.createBattle({ seed: 12, scenario: 'knightPriest' });
+test('마지막 적 처치 시 골드 1회 → 생존자 진형 복귀 → 전진 → 문 선택 → 다음 스테이지', () => {
+  const s = B.createBattle({ seed: 5, scenario: 'fullField' });
+  const homes = B.heroes(s).map((u) => ({ ...u.home }));
   B.startBattle(s);
-  for (const e of s.enemies) e.hp = 1;
-  runBattle(s);
-  assert.equal(s.phase, 'advance');
-  assert.ok(s.clock < SEGMENT_MS, `clock=${s.clock}`);
+  toEnd(s);
+  assert.equal(s.phase, 'return');
   assert.equal(s.gold, START_GOLD + VICTORY_GOLD);
-  run(s, 10000, 50);
-  B.chooseDoor(s, 0);
-  B.chooseDoor(s, 1);
-  run(s, 1000);
-  assert.equal(s.gold, START_GOLD + VICTORY_GOLD);
+  assert.equal(s.spawns.length, 0);
+  toDoors(s);
+  assert.equal(s.gold, START_GOLD + VICTORY_GOLD, '한 번만 지급');
+  B.heroes(s).forEach((u, i) => {
+    assert.deepEqual(u.home, homes[i]);
+    if (u.alive) assert.deepEqual([Math.round(u.x), Math.round(u.y)], Object.values(B.cellPos(u.home)), '생존자 복귀');
+  });
+  assert.equal(B.chooseDoor(s, 0), true);
+  assert.equal(B.nextStage(s), true);
+  assert.equal(s.stage, 2);
+  assert.equal(s.phase, 'prep');
 });
 
-test('승리 후 확인창 없이 전진하고, 도착하면 상점·이벤트 문을 고른다', () => {
-  const s = B.createBattle({ seed: 13, scenario: 'knightPriest' });
+test('쓰러진 영웅의 빈자리는 다른 영웅이 채우지 않는다', () => {
+  const s = B.createBattle({ seed: 5, scenario: 'fullField' });
   B.startBattle(s);
-  for (const e of s.enemies) e.hp = 1;
-  runBattle(s);
-  assert.deepEqual(s.doors.map((d) => d.type), ['shop', 'event']);
-  const clock = s.clock;
-  assert.equal(B.chooseDoor(s, 0), false, '전진 중에는 선택 불가');
-  run(s, ADVANCE_MS);
-  assert.equal(s.phase, 'doors');
-  assert.equal(s.clock, clock, '전진 시간은 전투 시간과 별도');
-  assert.equal(B.chooseDoor(s, 5), false);
-  assert.equal(B.chooseDoor(s, 1), true);
-  assert.equal(s.chosenDoor.type, 'event');
-  assert.equal(B.chooseDoor(s, 0), false, '한 번만 선택');
+  const victim = B.heroes(s)[0];
+  victim.hp = 0; victim.alive = false; victim.diedAt = 0;
+  toDoors(s);
+  for (const u of B.living(B.heroes(s))) assert.notDeepEqual(u.home, victim.home);
+  assert.equal(B.occupant(s, victim.home), victim);
 });
 
-test('아군 전멸 시 패배하고 다시 시험할 수 있다', () => {
-  const s = B.createBattle({ seed: 14 });
+test('영웅이 전멸해도 지휘자가 살아 있으면 전투가 이어지고, 지휘자 사망 시 패배·진입 예약 취소', () => {
+  const s = B.createBattle({ seed: 3 });
   B.startBattle(s);
-  for (const a of s.allies) a.hp = 1;
-  runBattle(s);
+  run(s, 200);
+  const k = B.heroes(s)[0];
+  k.hp = 0; k.alive = false; k.diedAt = s.clock;
+  run(s, 300);
+  assert.equal(s.phase, 'battle');
+  B.commander(s).hp = 1;
+  toEnd(s);
   assert.equal(s.phase, 'defeat');
-  assert.equal(s.gold, START_GOLD, '패배 시 골드 지급 없음');
-  const next = B.restart(s, 99);
-  assert.equal(next.phase, 'prep');
-  assert.equal(next.turn, 1);
-  assert.equal(next.gold, START_GOLD);
-  assert.ok(B.living(next.enemies).length > 0);
-  const live = B.createBattle();
-  assert.equal(B.restart(live), live, '진행 중인 전투는 다시 시험으로 초기화되지 않는다');
+  assert.equal(s.defeatReason, 'commander');
+  assert.equal(s.spawns.length, 0);
+  assert.equal(s.log.battles.at(-1).reason, 'commander');
 });
 
-test('같은 시드는 같은 팩 순서와 같은 전투 결과를 낸다', () => {
-  const play = () => {
-    const s = B.createBattle({ seed: 21 });
-    const cards = [...B.buyPack(s), ...B.buyPack(s)].map(B.cardLabel);
-    while (s.phase === 'prep' || s.phase === 'battle') {
-      if (s.phase === 'prep') { if (!B.startBattle(s)) break; }
-      B.advance(s, 16);
-      if (s.turn > 30) break;
-    }
-    return { cards, phase: s.phase, clock: s.clock };
-  };
-  assert.deepEqual(play(), play());
-});
-
-test('공격자가 효과 시점 전에 쓰러지면 피해가 취소된다', () => {
-  const s = B.createBattle({ seed: 16 });
+test('전투 시간 상한 60초에 시험용 패배 (준비·백그라운드 시간 제외)', () => {
+  const s = B.createBattle({ seed: 3 });
+  for (let i = 0; i < 100; i++) B.advance(s, 100); // 준비 중 시간은 세지 않는다
   B.startBattle(s);
-  const knight = s.allies[0];
-  run(s, knight.nextActionAt + 1, 1);
-  const p = s.pending.find((x) => x.source === knight.id);
-  assert.ok(p);
-  const target = s.enemies.find((e) => e.id === p.target);
+  pacify(s);
+  const cmd = B.commander(s);
+  cmd.maxHp = cmd.hp = 1e9;
+  run(s, BATTLE_LIMIT_MS - 200);
+  assert.equal(s.phase, 'battle');
+  toEnd(s);
+  assert.equal(s.phase, 'defeat');
+  assert.equal(s.defeatReason, 'timeout');
+  assert.equal(s.clock, BATTLE_LIMIT_MS);
+});
+
+test('같은 시드·스테이지면 준비 중 선택과 무관하게 같은 적 구성과 진입 위치', () => {
+  const a = B.createBattle({ seed: 9, scenario: 'storage5' });
+  const b = B.createBattle({ seed: 9, scenario: 'storage5' });
+  B.buyPack(b);
+  B.moveUnit(b, B.heroes(b)[0].id, { c: 0, r: 0 });
+  assert.deepEqual(a.spawns, b.spawns);
+  assert.deepEqual(a.waveInfo, b.waveInfo);
+});
+
+test('공격자가 죽으면 예약된 공격은 취소된다', () => {
+  const s = B.createBattle({ seed: 3, scenario: 'fullField' });
+  B.startBattle(s);
+  while (!s.pending.some((p) => s.enemies.some((e) => e.id === p.source)) && s.phase === 'battle') B.advance(s, 20);
+  const p = s.pending.find((q) => s.enemies.some((e) => e.id === q.source));
+  const target = B.findUnit(s, p.target);
   const hp = target.hp;
-  knight.alive = false;
-  run(s, 400, 1);
-  assert.equal(target.hp, hp);
+  const src = B.findUnit(s, p.source);
+  src.alive = false; src.hp = 0;
+  while (s.clock < p.at) B.advance(s, 20);
+  assert.ok(target.hp >= hp);
+});
+
+test('패배 후 다시 시험은 시작 골드부터, 진행 중에는 재시작 불가', () => {
+  const s = B.createBattle({ seed: 3 });
+  assert.equal(B.restart(s), s);
+  B.startBattle(s);
+  B.commander(s).hp = 1;
+  toEnd(s);
+  const t = B.restart(s);
+  assert.notEqual(t, s);
+  assert.equal(t.gold, START_GOLD);
+  assert.equal(t.phase, 'prep');
 });

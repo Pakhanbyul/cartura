@@ -14,16 +14,16 @@ header b{font-size:15px}
 #timer{flex:1;height:18px;background:#333751;border-radius:9px;position:relative;overflow:hidden}
 #timer i{position:absolute;inset:0 auto 0 0;background:#ffc762;transition:width .05s linear}
 #timer span{position:relative;display:block;text-align:center;font-size:12px;line-height:18px;color:#171929;font-weight:700}
-canvas{width:100%;aspect-ratio:360/216;image-rendering:pixelated;border-radius:10px;background:#2a2f4a;display:block}
+canvas{touch-action:none;width:100%;aspect-ratio:360/216;image-rendering:pixelated;border-radius:10px;background:#2a2f4a;display:block}
 #msg{min-height:2.6em;margin:8px 2px 4px;font-size:14px}
 button{font:inherit;color:inherit;border:0;border-radius:10px;touch-action:manipulation;cursor:pointer;min-height:44px}
 button:disabled{opacity:.45;cursor:default}
 #shop{margin-bottom:6px}
-#shop button{background:#ffc762;color:#171929;font-weight:800;font-size:15px}
+#shop button{background:#ffc762;color:#171929;font-weight:700;font-size:15px}
 #storeHead{margin:6px 2px 4px;font-size:13px;opacity:.8}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .slot{border:1px dashed #fff3d233;border-radius:10px;min-height:64px}
-.cardx{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:6px 8px;min-height:64px;text-align:left;color:#231f34;border:2px solid transparent}
+.cardx{touch-action:none;display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:6px 8px;min-height:64px;text-align:left;color:#231f34;border:2px solid transparent}
 .cardx small{font-size:11px;opacity:.7}.cardx b{font-size:14px;line-height:1.2}.cardx span{font-size:11px;opacity:.85}
 .k-person{background:#ffe3c2}.k-weapon{background:#cee5ff}.k-gear{background:#d0efd8}.k-job{background:#ffc762}
 .cardx.on{border-color:#ff5c8a;box-shadow:0 0 0 2px #ff5c8a}
@@ -41,6 +41,9 @@ button:disabled{opacity:.45;cursor:default}
 #end button{flex:1;min-height:56px;font-weight:700;font-size:17px;background:#333751}
 #end .shop{background:#d9a441;color:#231f34}#end .event{background:#6a8be0;color:#fff}
 #end .retry{background:#ffc762;color:#171929}
+#note{margin:0 2px 6px;font-size:13px;color:#ff9f8a;font-weight:700}
+#ghost{position:fixed;left:0;top:0;z-index:9;pointer-events:none;background:#ffc762;color:#171929;font-weight:800;font-size:13px;padding:6px 10px;border-radius:10px;box-shadow:0 6px 16px #000a;opacity:.9}
+.odds{font-size:15px}.odds b{color:#ffc762}
 #result{background:#2b2442;border:1px solid #ffc76255;border-radius:10px;padding:8px 10px;margin:0 0 8px;display:flex;flex-direction:column;gap:2px;font-size:13px}
 #result b{color:#ffc762;font-size:14px}
 #sheet{position:fixed;left:0;right:0;bottom:0;max-width:480px;margin:0 auto;max-height:78dvh;overflow:auto;background:#232741;border-radius:16px 16px 0 0;padding:14px 12px calc(14px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px #000a;z-index:5}
@@ -59,14 +62,17 @@ button:disabled{opacity:.45;cursor:default}
 #testbox summary{cursor:pointer;padding:10px 0;min-height:44px}
 #tools p{margin:8px 0 4px}
 #tools [aria-pressed=true]{background:#ffc762;color:#171929}
-[data-phase=advance] :is(#fight,#shop,#storeHead,#storage,#waiting,#act),[data-phase=doors] :is(#fight,#shop,#storeHead,#storage,#waiting,#act),[data-phase=door] :is(#fight,#shop,#storeHead,#storage,#waiting,#act),[data-phase=defeat] :is(#fight,#shop,#storeHead,#storage,#waiting,#act){display:none}
+[data-phase=battle] :is(#shop,#act){display:none}
+#sheet .row{position:sticky;bottom:-14px;background:#232741;padding:8px 0}
+[data-phase=return] :is(#fight,#shop,#storeHead,#storage,#waiting,#act),[data-phase=advance] :is(#fight,#shop,#storeHead,#storage,#waiting,#act),[data-phase=doors] :is(#fight,#shop,#storeHead,#storage,#waiting,#act),[data-phase=door] :is(#fight,#shop,#storeHead,#storage,#waiting,#act),[data-phase=defeat] :is(#fight,#shop,#storeHead,#storage,#waiting,#act){display:none}
 </style>
 </head>
 <body>
 <main id="game" data-phase="prep">
-  <header><b id="turn">턴 1</b><div id="timer"><i></i><span></span></div><b id="gold">0 G</b></header>
+  <header><b id="stage">스테이지 1</b><div id="timer"><i></i><span></span></div><b id="gold">0 G</b></header>
   <canvas aria-label="전장"></canvas>
   <p id="msg"></p>
+  <p id="note" hidden></p>
   <div id="shop" class="row"></div>
   <p id="storeHead"></p>
   <section id="storage" class="grid"></section>
@@ -77,6 +83,7 @@ button:disabled{opacity:.45;cursor:default}
   <div id="end"></div>
   <details id="testbox"><summary>시험 도구</summary><div id="tools"></div></details>
   <section id="sheet" hidden></section>
+  <div id="ghost" hidden></div>
 </main>
 <script type="module">
   import { mount } from './src/battle/ui.js';

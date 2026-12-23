@@ -1,108 +1,212 @@
-// task-4 전투 시제품 화면. 판정은 battle.js가 하고 여기서는 그리기·입력만 담당한다.
+// task-4 1단계 시제품 화면. 판정은 battle.js가 하고 여기서는 그리기·입력만 담당한다.
+// 조작: 카드를 다른 카드 위로 끌어 합성(사람+무기 → 직업 등), 직업 카드를 전장 빈 곳으로 끌어 배치,
+//       영웅을 빈 곳으로 끌어 이동, 영웅을 영웅 위로 끌어 합성 창, 유닛 두 개를 차례로 탭해 위치 교환.
+//       드래그가 어려우면 카드를 차례로 탭해도 같은 일을 할 수 있다.
 import * as B from './battle.js';
-import { HEROES, ADVANCE_MS, VICTORY_GOLD, SKILLS, SCENARIOS, INHERIT_CHANCE, PACKS, STORAGE_SIZE, SELL_PRICE, FIELD_LIMIT, TRAITS, GEARS, WEAPONS } from './config.js';
+import {
+  W, H, GRID, CAPACITY, HEROES, SKILLS, SCENARIOS, PACKS, STORAGE_SIZE, SELL_PRICE, TRAITS, WEAPONS,
+  ADVANCED_TRAITS, VICTORY_GOLD, BATTLE_LIMIT_MS, ADVANCE_MS, LANES, BATTLE_TYPE, INHERIT_CHANCE,
+} from './config.js';
 import { loadHeroes, drawHero } from '../../assets/heroes/sprites.js';
 
-const W = 360, H = 216, GROUND = 150, WALK_DIST = 70;
+const WALK_DIST = 70;
+const CMD = { w: 128, h: 72, fx: 46, fy: 69, scale: 0.72, rows: { idle: [0, 160], attack: [1, 70], hit: [2, 50] } };
 
-const allyPos = (i) => ({ x: 128 - Math.floor(i / 2) * 34 + (i % 2) * 14, y: GROUND - 18 + (i % 2) * 36 });
-const enemyPos = (i) => ({ x: 236 + (i % 2) * 40 + Math.floor(i / 2) * 26, y: GROUND - 14 + (i % 2) * 30 + Math.floor(i / 2) * 6 });
-
-// 받침에 따라 조사 선택 (이/가, 을/를)
 const josa = (w, a, b) => { const c = w.charCodeAt(w.length - 1) - 0xac00; return w + (c >= 0 && c <= 11171 && c % 28 ? a : b); };
+const esc = (x) => String(x).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const skillText = (u) => u.skills.map((k) => `${SKILLS[k.id].name} Lv${k.level}`).join(', ') || '없음';
 const traitText = (t) => (t ? `${TRAITS[t].name}(${TRAITS[t].desc})` : '없음');
-const gearText = (g) => (g ? `${GEARS[g].name}(${GEARS[g].desc})` : '없음');
-const esc = (x) => String(x).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-function cardSub(c) {
-  if (c.kind === 'person') return TRAITS[c.trait].desc;
-  if (c.kind === 'weapon') return `→ ${HEROES[WEAPONS[c.weapon].card].name}`;
-  if (c.kind === 'gear') return GEARS[c.gear].desc;
-  return `특성 ${TRAITS[c.trait].name}`;
-}
+const gearText = (g) => (g ? `${B.gearLabel(g)}(${B.gearDesc(g)})` : '없음');
 const kindName = { person: '사람', weapon: '무기', gear: '장비', job: '직업' };
-const kindText = (u) => (u.kind === 'mutant' ? '돌연변이 융합' : u.kind === 'fused' ? '융합' : '일반');
+const pct = (x) => `${Math.round(x * 100)}%`;
+const sec = (ms) => (ms === null || ms === undefined ? '-' : `${(ms / 1000).toFixed(1)}초`);
+function cardSub(c) {
+  if (c.kind === 'person') return TRAITS[c.trait].desc + (c.gear ? ` · ${B.gearLabel(c.gear)}` : '');
+  if (c.kind === 'weapon') return `→ ${HEROES[WEAPONS[c.weapon].card].name}`;
+  if (c.kind === 'gear') return B.gearDesc(c);
+  return TRAITS[c.trait].desc + (c.gear ? ` · ${B.gearLabel(c.gear)}` : '');
+}
 
 function heroCard(u, label) {
   const st = B.stats(u);
   return `<div class="hero">
     <small>${label}</small>
-    <b>${u.name}</b>
+    <b>${esc(u.name)}</b>
     <span>체력 ${Math.round(u.hp)}/${u.maxHp} · 공격 ${st.atk}${u.heal ? ` · 회복 ${st.heal}` : ''}</span>
-    <span>특성: ${traitText(u.trait)} · 장비: ${gearText(u.gear)}</span>
+    <span>특성 ${traitText(u.trait)}</span><span>장비 ${gearText(u.gear)}</span>
     <span>공용 ${u.skills.length}/${u.slots}: ${skillText(u)}</span>
-    <span class="dim">고유: ${u.unique} (계승 불가)</span>
+    <span class="dim">고유: ${esc(u.unique)} (계승 불가)</span>
   </div>`;
 }
 
 export async function mount(root, { seed } = {}) {
-  const $ = (sel) => root.querySelector(sel);
+  const $ = (q) => root.querySelector(q);
   const canvas = $('canvas');
   const ctx = canvas.getContext('2d');
   canvas.width = W; canvas.height = H;
   const sheet = await loadHeroes();
-  let s = B.createBattle({ seed: seed ?? (Date.now() % 2 ** 31) });
-  let sel = []; // 화면에서 고른 카드 id (사람+무기 두 장까지)
-  // 플레이 기록 (기획서: 첫 배치 시간, 배치·판매 수, 정리 시간)
-  let rec = { start: performance.now(), firstDeploy: null, prepMs: 0, prepFrom: performance.now() };
-  const resetRec = () => { rec = { start: performance.now(), firstDeploy: null, prepMs: 0, prepFrom: performance.now() }; };
-  const newBattle = (opts) => { s = B.createBattle({ test: s.test, ...opts }); sel = []; resetRec(); };
+  const cmdSheet = new Image();
+  cmdSheet.src = new URL('../../assets/heroes/commander/battle-v3/battle.png', import.meta.url).href;
+  await cmdSheet.decode();
 
-  // ── 입력 ──
+  let s = B.createBattle({ seed: seed ?? (Date.now() % 2 ** 31) });
+  let sel = []; // 탭으로 고른 카드
+  let combo = null; // 카드 합성 창 { sac, inh }
+  let note = ''; // 조작 결과 안내 (거부 사유 등)
+  let drag = null; // { src:{card}|{unit}, x0, y0, on, cx, cy }
+  let rec;
+  const resetRec = () => { rec = { start: performance.now(), firstDeploy: null, prepMs: 0, prepFrom: performance.now() }; };
+  resetRec();
+  const newRun = (opts) => { s = B.createBattle({ test: s.test, ...opts }); sel = []; combo = null; note = ''; resetRec(); };
+  const free = () => s.phase === 'prep' && !s.synth && !s.pendingInherit && !combo;
+  const markDeploy = (u) => { if (u && rec.firstDeploy === null) rec.firstDeploy = performance.now() - rec.start; return u; };
+
+  // ── 버튼 ──
+  // 드래그 직후 짧은 시간 안의 탭은 브라우저가 click을 보내지 않는 경우가 있어,
+  // 같은 버튼에서 누르고 뗀 순간에 처리하고 뒤따르는 click은 한 번 무시한다.
+  // 손가락 아래에 새로 열린 창의 버튼이 뒤따르는 click으로 눌리는 일도 이렇게 막는다.
+  let pressed = null;
+  const buttonOf = (e) => { const b = e.target.closest?.('button'); return b && !b.disabled && !b.dataset.card && b.dataset.act ? b : null; };
+  root.addEventListener('pointerdown', (e) => { pressed = buttonOf(e); }, true);
+  root.addEventListener('pointerup', (e) => {
+    const b = buttonOf(e);
+    if (b && b === pressed) activate(b);
+    pressed = null;
+  }, true);
   root.addEventListener('click', (e) => {
-    const btn = e.target.closest('button');
-    if (!btn || btn.disabled) return;
+    const b = buttonOf(e);
+    if (b && e.detail === 0) activate(b); // 키보드 등 포인터가 아닌 입력만 click으로 처리
+  });
+  function activate(btn) {
     const { act, i, v } = btn.dataset;
     const id = Number(i);
-    if (act === 'card') tapCard(id);
-    else if (act === 'buy') { B.buyPack(s, v); sel = []; }
+    note = '';
+    if (act === 'buy') { B.buyPack(s, v); sel = []; }
     else if (act === 'sell') { B.sell(s, id); sel = []; }
-    else if (act === 'craft') { B.craft(s, sel[0], sel[1]); sel = []; }
-    else if (act === 'deploy') {
-      if (B.deploy(s, id) && rec.firstDeploy === null) rec.firstDeploy = performance.now() - rec.start;
-      sel = [];
-    } else if (act === 'equip') { B.equip(s, sel[0], id); sel = []; }
+    else if (act === 'deploy') { if (!markDeploy(B.deploy(s, id))) note = '전장이 가득 찼습니다. 카드는 보존됩니다.'; sel = []; }
+    else if (act === 'equip') { B.equip(s, sel[0], id); sel = []; }
     else if (act === 'unsel') sel = [];
+    else if (act === 'combine') { if (combo) B.combine(s, combo.sac, combo.inh); combo = null; sel = []; }
+    else if (act === 'uncombine') { combo = null; sel = []; }
     else if (act === 'fight') {
       if (B.startBattle(s)) { rec.prepMs += performance.now() - rec.prepFrom; sel = []; }
     } else if (act === 'door') B.chooseDoor(s, id);
+    else if (act === 'next') { if (B.nextStage(s)) rec.prepFrom = performance.now(); }
     else if (act === 'retry') { s = B.restart(s); sel = []; resetRec(); }
-    else if (act === 'again') newBattle({ seed: s.seed, scenario: s.scenario });
-    else if (act === 'fuse') B.fuse(s);
-    else if (act === 'absorb') B.absorb(s);
-    else if (act === 'cancel') B.cancelSelection(s);
-    else if (act === 'replace') B.resolveInherit(s, i === 'giveup' ? null : Number(i));
-    else if (act === 'scenario') newBattle({ seed: Date.now() % 2 ** 31, scenario: v });
-    else if (act === 'premium') s.test.premium = v === 'on';
-    else if (act === 'mutation' || act === 'inherit') s.test[act] = v;
+    else if (act === 'again') newRun({ seed: s.seed, scenario: s.scenario });
+    else if (act === 'synth') B.confirmSynth(s);
+    else if (act === 'cancel') B.cancelSynth(s);
+    else if (act === 'replace') B.resolveInherit(s, i === 'giveup' ? null : id);
+    else if (act === 'scenario') newRun({ seed: Date.now() % 2 ** 31, scenario: v });
+    else if (act === 'toggle') s.test[v] = !s.test[v];
+    else if (act === 'outcome' || act === 'inherit') s.test[act] = v;
+    else if (act === 'unlock') s.test.unlocked = s.test.unlocked.length ? [] : [...ADVANCED_TRAITS];
+    renderPanel();
+  }
+
+  // ── 드래그·탭 (카드와 전장 유닛 공통) ──
+  const ghost = $('#ghost');
+  const toCanvas = (cx, cy) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: ((cx - r.left) / r.width) * W, y: ((cy - r.top) / r.height) * H };
+  };
+  function unitAt(x, y) {
+    let best = null, bestD = 18;
+    for (const u of B.living(s.allies)) {
+      const d = Math.hypot(u.x - x, u.y - 16 - y);
+      if (d < bestD) { best = u; bestD = d; }
+    }
+    return best;
+  }
+
+  root.addEventListener('pointerdown', (e) => {
+    if (!free() || drag) return;
+    const cardEl = e.target.closest('[data-card]');
+    let src = null;
+    if (cardEl && !cardEl.disabled) src = { card: Number(cardEl.dataset.card), label: cardEl.querySelector('b').textContent };
+    else if (e.target === canvas) {
+      const p = toCanvas(e.clientX, e.clientY);
+      const u = unitAt(p.x, p.y);
+      if (u) src = { unit: u.id, label: u.name };
+    }
+    if (!src) return;
+    drag = { src, x0: e.clientX, y0: e.clientY, on: false, id: e.pointerId };
+    try { e.target.releasePointerCapture?.(e.pointerId); } catch { /* 일부 브라우저 */ }
+  });
+
+  root.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.on && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 8) {
+      drag.on = true;
+      ghost.textContent = drag.src.label;
+      ghost.hidden = false;
+    }
+    if (drag.on) {
+      drag.cx = e.clientX; drag.cy = e.clientY;
+      ghost.style.transform = `translate(${e.clientX - 40}px, ${e.clientY - 44}px)`;
+    }
+  });
+
+  const endDrag = () => { drag = null; ghost.hidden = true; };
+  root.addEventListener('pointercancel', () => { endDrag(); renderPanel(); }); // 터치 중단은 원상복구
+  root.addEventListener('pointerup', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    endDrag();
+    note = '';
+    if (!d.on) tap(d.src);
+    else drop(d.src, e.clientX, e.clientY);
     renderPanel();
   });
 
-  // 카드 탭: 같은 카드면 해제, 사람과 무기를 차례로 누르면 제작 미리보기
-  function tapCard(id) {
-    if (s.phase !== 'prep') return;
+  function tap(src) {
+    if (src.unit) { B.tapUnit(s, src.unit); sel = []; return; }
+    const id = src.card;
     if (sel.includes(id)) { sel = sel.filter((x) => x !== id); return; }
-    const c = B.findCard(s, id);
-    const first = sel.length === 1 ? B.findCard(s, sel[0]) : null;
-    if (first && ((first.kind === 'person' && c.kind === 'weapon') || (first.kind === 'weapon' && c.kind === 'person'))) {
-      sel = first.kind === 'person' ? [first.id, id] : [id, first.id];
-    } else sel = [id];
+    if (sel.length === 1) {
+      const pv = B.combinePreview(s, sel[0], id);
+      if (pv?.ok) { combo = { sac: sel[0], inh: id }; return; }
+    }
+    sel = [id];
   }
 
-  // 전장 터치: 가장 가까운 살아 있는 아군을 고른다 (준비 중에만)
-  canvas.addEventListener('click', (e) => {
-    if (s.phase !== 'prep') return;
-    const r = canvas.getBoundingClientRect();
-    const x = ((e.clientX - r.left) / r.width) * W;
-    const y = ((e.clientY - r.top) / r.height) * H;
-    let best = null, bestD = 30;
-    B.living(s.allies).forEach((u, idx) => {
-      const p = allyPos(idx);
-      const d = Math.hypot(p.x - x, p.y - 18 - y);
-      if (d < bestD) { best = u; bestD = d; }
-    });
-    if (best && B.pickAlly(s, best.id)) renderPanel();
-  });
+  function drop(src, cx, cy) {
+    const el = document.elementFromPoint(cx, cy);
+    const cardEl = el?.closest?.('[data-card]');
+    if (src.card && cardEl) {
+      const inh = Number(cardEl.dataset.card);
+      const pv = B.combinePreview(s, src.card, inh);
+      if (pv?.ok) combo = { sac: src.card, inh };
+      else if (pv) note = pv.reason;
+      sel = [];
+      return;
+    }
+    if (el !== canvas) return; // 영역 밖 드롭은 원상복구
+    const p = toCanvas(cx, cy);
+    const target = unitAt(p.x, p.y);
+    if (src.card) {
+      const c = B.findCard(s, src.card);
+      if (c.kind === 'gear' && target && !target.commander) { B.equip(s, c.id, target.id); sel = []; return; }
+      if (c.kind === 'job' && !target) {
+        const cell = B.nearestEmpty(s, p.x, p.y);
+        if (!cell) { note = '아군 배치 영역 밖입니다.'; return; }
+        if (!markDeploy(B.deploy(s, c.id, cell))) note = `전장이 가득 찼습니다 (${CAPACITY}명). 카드는 보존됩니다.`;
+        sel = [];
+        return;
+      }
+      note = target ? '1단계에서는 장비 카드만 영웅에게 줄 수 있습니다.' : '직업 카드만 전장에 배치할 수 있습니다.';
+      return;
+    }
+    const u = B.findUnit(s, src.unit);
+    if (target && target !== u) {
+      if (!u.commander && !target.commander && s.test.synth) B.openSynth(s, u.id, target.id);
+      else B.swapUnits(s, u.id, target.id);
+      return;
+    }
+    const cell = B.nearestEmpty(s, p.x, p.y);
+    if (cell) B.moveUnit(s, u.id, cell);
+    else note = '아군 배치 영역 밖입니다.';
+  }
 
   // ── 시간: 탭이 숨겨지면 멈추고, 돌아와도 밀린 시간을 한꺼번에 넣지 않는다 ──
   let last = null;
@@ -112,9 +216,9 @@ export async function mount(root, { seed } = {}) {
     else {
       const dt = last === null ? 0 : now - last;
       last = now;
-      const before = s.phase + s.turn;
+      const before = s.phase;
       B.advance(s, dt);
-      if (before !== s.phase + s.turn) { if (s.phase === 'prep') rec.prepFrom = performance.now(); renderPanel(); }
+      if (before !== s.phase) renderPanel();
       else updateTimer();
       draw();
     }
@@ -124,96 +228,94 @@ export async function mount(root, { seed } = {}) {
   // ── 아래 조작판 ──
   function renderPanel() {
     root.dataset.phase = s.phase;
-    $('#turn').textContent = `턴 ${s.turn}`;
+    $('#stage').textContent = `스테이지 ${s.stage}`;
     $('#gold').textContent = `${s.gold} G`;
     updateTimer();
     const p = s.phase;
-    const busy = !!(s.selection || s.pendingInherit);
-    const prep = p === 'prep' && !busy;
-    renderCards(prep);
+    renderCards(free());
     const fight = $('#fight');
     const clear = B.cardsToClear(s);
-    fight.disabled = !B.canStart(s);
-    fight.textContent = p === 'battle' ? '전투 중…' : clear ? `카드 ${clear}장을 더 정리해 주세요` : '전투';
+    fight.disabled = !B.canStart(s) || !!combo;
+    fight.textContent = clear ? `카드 ${clear}장을 더 정리해 주세요` : '전투 시작';
 
+    const pick = s.picks.length ? B.findUnit(s, s.picks[0]) : null;
     let msg = {
-      prep: '카드팩을 열고 사람+무기로 직업을 만들어 배치하세요. 전장의 아군 두 명을 터치하면 융합·흡수. 그대로 전투해도 됩니다.',
-      battle: '자동전투 중',
-      advance: `승리! +${VICTORY_GOLD} 골드 · 문으로 전진 중…`,
-      doors: '승리! 다음 목적지를 고르세요.',
-      door: `${s.chosenDoor?.label} 문을 선택했습니다. (임시 표시)`,
-      defeat: '패배했습니다.',
+      prep: `${BATTLE_TYPE} · 적은 전투가 시작되면 오른쪽에서 몰려옵니다. 카드를 끌어 합성·배치하고, 영웅을 끌어 자리를 옮기세요.`,
+      battle: '자동전투 중 — 승패가 날 때까지 계속됩니다.',
+      return: `승리! +${VICTORY_GOLD} 골드 · 진형으로 돌아가는 중…`,
+      advance: '문으로 전진 중…',
+      doors: '다음 목적지를 고르세요.',
+      door: `${s.chosenDoor?.label} 문을 선택했습니다. (상점·이벤트 내용은 3단계)`,
+      defeat: s.defeatReason === 'timeout' ? `전투 시간 ${BATTLE_LIMIT_MS / 1000}초 초과 — 시험용 패배입니다.` : '지휘자가 쓰러졌습니다. 패배!',
     }[p];
-    if (p === 'prep' && s.picks.length === 1) {
-      const u = B.findUnit(s, s.picks[0]);
-      msg = `① ${u.name} 선택 (특성 ${traitText(u.trait)}, 장비 ${gearText(u.gear)}, 공용 ${u.skills.length}/${u.slots}: ${skillText(u)}) — 함께할 아군을 하나 더 터치하세요. 같은 영웅을 다시 누르면 해제.`;
-    }
+    if (p === 'prep' && pick) msg = `${pick.name} 선택 — 다른 유닛을 누르면 자리를 바꿉니다. 다시 누르면 해제.`;
     $('#msg').textContent = msg;
+    $('#note').textContent = note;
+    $('#note').hidden = !note;
     $('#result').innerHTML = resultHtml();
     $('#result').hidden = !s.lastResult;
 
     const end = $('#end');
-    if (p === 'doors' || p === 'advance') {
+    if (p === 'doors' || p === 'advance' || p === 'return') {
       end.innerHTML = s.doors.map((d, i) =>
         `<button class="door ${d.type}" data-act="door" data-i="${i}" ${p === 'doors' ? '' : 'disabled'}>${d.type === 'shop' ? '🛒' : '❓'} ${d.label}</button>`).join('');
-    } else if (p === 'door' || p === 'defeat') {
-      end.innerHTML = `<button class="retry" data-act="retry">다시 시험</button>`;
-    } else end.innerHTML = '';
+    } else if (p === 'door') end.innerHTML = '<button class="retry" data-act="next">다음 스테이지</button>';
+    else if (p === 'defeat') end.innerHTML = '<button class="retry" data-act="retry">다시 시험</button>';
+    else end.innerHTML = '';
 
     renderSheet();
     renderTools();
   }
 
   function renderCards(prep) {
-    const shop = Object.entries(PACKS).filter(([, p]) => !p.test || s.test.premium);
-    $('#shop').innerHTML = shop.map(([k, p]) =>
-      `<button data-act="buy" data-v="${k}" ${B.canBuy(s, k) ? '' : 'disabled'}>${p.name} ${p.price}G · ${p.size}장</button>`).join('');
+    const shop = Object.entries(PACKS).filter(([, pk]) => !pk.test || s.test.premium);
+    $('#shop').innerHTML = shop.map(([k, pk]) =>
+      `<button data-act="buy" data-v="${k}" ${B.canBuy(s, k) ? '' : 'disabled'}>${pk.name} <b>${B.price(s, k)}G</b> · ${pk.size}장</button>`).join('');
     const fresh = new Set(s.lastPack ?? []);
     const cardBtn = (c, wait) => `<button class="cardx k-${c.kind}${sel.includes(c.id) ? ' on' : ''}${fresh.has(c.id) ? ' new' : ''}${wait ? ' wait' : ''}"
-      data-act="card" data-i="${c.id}" ${prep ? '' : 'disabled'}><small>${kindName[c.kind]}</small><b>${esc(B.cardLabel(c))}</b><span>${esc(cardSub(c))}</span></button>`;
-    const slots = [...s.storage.map((c) => cardBtn(c, false))];
+      data-card="${c.id}" ${prep ? '' : 'disabled'}><small>${kindName[c.kind]}</small><b>${esc(B.cardLabel(c))}</b><span>${esc(cardSub(c))}</span></button>`;
+    const slots = s.storage.map((c) => cardBtn(c, false));
     while (slots.length < STORAGE_SIZE) slots.push('<div class="slot"></div>');
     $('#storage').innerHTML = slots.join('');
-    $('#storeHead').textContent = `보관함 ${s.storage.length}/${STORAGE_SIZE} · 전장 ${B.fieldCount(s)}/${FIELD_LIMIT}`;
+    $('#storeHead').textContent = `보관함 ${s.storage.length}/${STORAGE_SIZE} · 영웅 ${B.heroCount(s)}/${CAPACITY} (+지휘자)`;
     $('#waiting').innerHTML = s.waiting.length
-      ? `<p>대기 ${s.waiting.length}장 — 보관함이 가득 찼습니다. 제작·배치·장착·판매로 칸을 비우면 자동으로 들어갑니다.</p><div class="grid">${s.waiting.map((c) => cardBtn(c, true)).join('')}</div>`
+      ? `<p>대기 ${s.waiting.length}장 — 보관함이 가득 찼습니다. 합성·배치·장착·판매로 칸을 비우면 자동으로 들어갑니다.</p><div class="grid">${s.waiting.map((c) => cardBtn(c, true)).join('')}</div>`
       : '';
     $('#act').innerHTML = prep ? actionHtml() : '';
   }
 
   function actionHtml() {
     sel = sel.filter((id) => B.findCard(s, id));
-    if (!sel.length) return '<span class="dim">카드를 눌러 제작·배치·장착·판매할 수 있습니다.</span>';
-    const sellBtn = (id) => `<button data-act="sell" data-i="${id}">판매 +${SELL_PRICE}G</button>`;
-    const unsel = '<button class="ghost2" data-act="unsel">선택 해제</button>';
-    if (sel.length === 2) {
-      const pv = B.craftPreview(s, sel[0], sel[1]);
-      return `<span>${esc(B.cardLabel(B.findCard(s, sel[0])))} + ${esc(B.cardLabel(B.findCard(s, sel[1])))} → <b>${pv.job} 카드</b> (특성 ${traitText(pv.trait)} 유지)</span>
-        <div class="row"><button class="go" data-act="craft">제작</button>${unsel}</div>`;
-    }
+    if (!sel.length) return '<span class="dim">카드를 다른 카드 위로 끌면 합성, 직업 카드를 전장으로 끌면 배치합니다. 차례로 탭해도 됩니다.</span>';
     const c = B.findCard(s, sel[0]);
-    if (c.kind === 'person') return `<span>${esc(B.cardLabel(c))}: 무기 카드를 함께 누르면 직업을 만듭니다.</span><div class="row">${sellBtn(c.id)}${unsel}</div>`;
-    if (c.kind === 'weapon') return `<span>${esc(B.cardLabel(c))}: 사람 카드를 함께 누르면 ${HEROES[WEAPONS[c.weapon].card].name}가 됩니다.</span><div class="row">${sellBtn(c.id)}${unsel}</div>`;
+    const sellBtn = `<button data-act="sell" data-i="${c.id}">판매 +${SELL_PRICE}G</button>`;
+    const unsel = '<button class="ghost2" data-act="unsel">선택 해제</button>';
+    const name = esc(B.cardLabel(c));
+    if (c.kind === 'person') return `<span>${name}: 무기 카드를 누르면 직업, 장비 카드를 누르면 장비를 들려줍니다.</span><div class="row">${sellBtn}${unsel}</div>`;
+    if (c.kind === 'weapon') return `<span>${name}: 사람 카드를 누르면 ${HEROES[WEAPONS[c.weapon].card].name} 카드가 됩니다.</span><div class="row">${sellBtn}${unsel}</div>`;
     if (c.kind === 'job') {
-      const full = B.fieldCount(s) >= FIELD_LIMIT;
-      return `<span>${esc(B.cardLabel(c))} (특성 ${traitText(c.trait)})${full ? ' — 전장이 가득 차 배치할 수 없습니다. 카드는 보존됩니다.' : ''}</span>
-        <div class="row"><button class="go" data-act="deploy" data-i="${c.id}" ${full ? 'disabled' : ''}>배치 (${B.fieldCount(s)}/${FIELD_LIMIT})</button>${sellBtn(c.id)}${unsel}</div>`;
+      const full = B.heroCount(s) >= CAPACITY;
+      return `<span>${name}${full ? ' — 전장이 가득 차 배치할 수 없습니다. 카드는 보존됩니다.' : ' — 전장으로 끌어 원하는 칸에 놓거나, 버튼으로 앞쪽 빈칸에 배치'}</span>
+        <div class="row"><button class="go" data-act="deploy" data-i="${c.id}" ${full ? 'disabled' : ''}>배치 (${B.heroCount(s)}/${CAPACITY})</button>${sellBtn}${unsel}</div>`;
     }
-    return `<span>${esc(B.cardLabel(c))} (${GEARS[c.gear].desc}) — 장착할 영웅을 고르세요. 기존 장비는 보관함으로 돌아옵니다.</span>
-      <div class="row">${B.living(s.allies).map((u) => `<button class="go" data-act="equip" data-i="${u.id}">${u.name}${u.gear ? `(${GEARS[u.gear].name})` : ''}</button>`).join('')}${sellBtn(c.id)}${unsel}</div>`;
+    const hs = B.heroes(s);
+    return `<span>${name} (${B.gearDesc(c)}) — 장착할 영웅을 고르세요. 기존 장비는 보관함으로 돌아옵니다.</span>
+      <div class="row">${hs.map((u) => `<button class="go" data-act="equip" data-i="${u.id}">${esc(u.name)}${u.gear ? `(${B.gearLabel(u.gear)})` : ''}</button>`).join('')}${sellBtn}${unsel}</div>`;
   }
 
   function resultHtml() {
     const r = s.lastResult;
     if (!r) return '';
-    if (r.type === 'pack') return `<b>${r.pack} 개봉</b><span>${r.cards.map(esc).join(' · ')}</span>`;
-    if (r.type === 'craft') return `<b>${r.card} 제작</b><span>특성 ${traitText(r.trait)} 유지</span>`;
+    if (r.type === 'pack') return `<b>${r.pack} 개봉 (−${r.cost}G)</b><span>${r.cards.map(esc).join(' · ')}</span>`;
+    if (r.type === 'craft') return `<b>${esc(r.card)} 제작</b><span>${esc(r.note)}</span>`;
+    if (r.type === 'holdGear') return `<b>${esc(r.card)}</b><span>${esc(r.gear)}을(를) 지녔습니다${r.returned ? ` · ${esc(r.returned)}은(는) 보관함으로` : ''}</span>`;
     if (r.type === 'deploy') return `<b>${r.name} 배치</b><span>특성 ${traitText(r.trait)}</span>`;
-    if (r.type === 'sell') return `<b>${r.card} 판매 +${r.gold}G</b>`;
-    if (r.type === 'equip') return `<b>${r.name}에게 ${GEARS[r.gear].name} 장착</b>${r.returned ? `<span>${GEARS[r.returned].name}은(는) 보관함으로 돌아왔습니다</span>` : ''}`;
+    if (r.type === 'sell') return `<b>${esc(r.card)} 판매 +${r.gold}G</b>`;
+    if (r.type === 'equip') return `<b>${r.name}에게 ${esc(r.gear)} 장착</b>${r.returned ? `<span>${esc(r.returned)}은(는) 보관함으로 돌아왔습니다</span>` : ''}`;
     const u = B.findUnit(s, r.unitId);
+    if (!u) return '';
     if (r.type === 'fuse') {
-      return `<b>${r.mutant ? '✨ 돌연변이! ' : ''}${r.from.join(' + ')} → ${r.name}</b>
+      return `<b>${r.mutant ? '✨ 돌연변이! ' : '융합! '}${r.from.join(' + ')} → ${r.name}</b>
         <span>공용 ${u.skills.length}/${u.slots}: ${skillText(u)} · 고유: ${u.unique}</span>`;
     }
     const sk = r.skill ? SKILLS[r.skill].name : '';
@@ -226,12 +328,23 @@ export async function mount(root, { seed } = {}) {
       replaced: `${sk} 계승 성공 — ${r.replaced ? SKILLS[r.replaced].name : ''} 자리에 교체`,
       gaveUp: `${sk} 계승 포기 (능력치 상승은 유지)`,
     }[r.outcome];
-    return `<b>${josa(r.name, '이', '가')} ${josa(r.material, '을', '를')} 흡수 · 공격 +${r.gain.atk}, 최대 체력 +${r.gain.maxHp}</b>
+    return `<b>흡수! ${josa(r.name, '이', '가')} ${josa(r.material, '을', '를')} 흡수 · 공격 +${r.gain.atk}, 최대 체력 +${r.gain.maxHp}</b>
       <span>${out}</span><span>공용 ${u.skills.length}/${u.slots}: ${skillText(u)}</span>`;
   }
 
   function renderSheet() {
     const el = $('#sheet');
+    if (combo) {
+      const pv = B.combinePreview(s, combo.sac, combo.inh);
+      if (!pv?.ok) { combo = null; el.hidden = true; return; }
+      el.innerHTML = `<h3>카드 합성</h3>
+        <div class="pair"><div class="hero"><small>계승자</small><b>${esc(B.cardLabel(pv.inheritor))}</b><span>${esc(cardSub(pv.inheritor))}</span></div>
+        <div class="hero"><small>제물</small><b>${esc(B.cardLabel(pv.sacrifice))}</b><span>${esc(cardSub(pv.sacrifice))}</span></div></div>
+        <div class="opt"><b>→ ${esc(pv.result)}</b><span>${esc(pv.note)}</span></div>
+        <div class="row"><button class="fuse" data-act="combine">합성</button><button class="ghost" data-act="uncombine">취소</button></div>`;
+      el.hidden = false;
+      return;
+    }
     if (s.pendingInherit) {
       const u = B.findUnit(s, s.pendingInherit.unitId);
       const sk = SKILLS[s.pendingInherit.skill].name;
@@ -242,108 +355,163 @@ export async function mount(root, { seed } = {}) {
       el.hidden = false;
       return;
     }
-    const pv = B.selectionPreview(s);
+    const pv = B.synthPreview(s);
     if (!pv) { el.hidden = true; el.innerHTML = ''; return; }
-    const ab = pv.absorb;
-    el.innerHTML = `<h3>두 영웅을 어떻게 할까요?</h3>
-      <div class="pair">${heroCard(pv.a, '① 첫 영웅')}${heroCard(pv.b, '② 둘째 영웅')}</div>
-      <p class="keep">남는 특성: <b>${traitText(pv.keepTrait)}</b> · 유지 장비: ${gearText(pv.keepGear)}${pv.returnGear ? ` · 반환 장비: ${GEARS[pv.returnGear].name}${pv.returnOverflow ? ' (보관함이 가득 차 대기로 갑니다)' : ''}` : ''}</p>
-      <div class="opt">
-        <b>융합</b>
-        ${pv.fusion.possible ? '<span>새 직업 1명 → <em class="q">??</em> (실행 후 공개)</span>' : `<span class="warn">융합 불가: ${pv.fusion.reason}</span>`}
+    const o = pv.odds, ab = pv.absorb;
+    el.innerHTML = `<h3>영웅 합성</h3>
+      <p class="dim">${esc(pv.inheritor.name)}(계승자) ← ${esc(pv.sacrifice.name)}(제물)</p>
+      <div class="pair">${heroCard(pv.inheritor, '계승자 (남음)')}${heroCard(pv.sacrifice, '제물 (소모)')}</div>
+      <p class="keep">남는 특성: <b>${traitText(pv.keepTrait)}</b> · 유지 장비: ${gearText(pv.keepGear)}${pv.returnGear ? ` · 반환 장비: ${B.gearLabel(pv.returnGear)}${pv.returnOverflow ? ' (보관함이 가득 차 대기로 갑니다)' : ''}` : ''}</p>
+      <div class="opt"><b>확정하면 아래 중 하나가 한 번 추첨됩니다</b>
+        <span class="odds">흡수 <b>${o.absorb}%</b> · 융합 <b>${o.fuse}%</b> · 돌연변이 <b>${o.mutant}%</b></span>
+        ${o.fuse || o.mutant ? '<span>융합·돌연변이: 새 직업 <em class="q">??</em> (실행 후 공개) · 공용 2/3, 돌연변이 2/4</span>' : '<span class="warn">같은 직업 또는 융합 영웅이라 흡수만 가능합니다</span>'}
+        <span>흡수: ${esc(pv.inheritor.name)} 유지 · 공격 +${ab.gain.atk}, 최대 체력 +${ab.gain.maxHp} (확정) · ${ab.note}</span>
+        ${ab.candidates.length ? `<span>계승 후보: ${ab.candidates.map((c) => c.effect).join(' / ')} (${INHERIT_CHANCE * 100}%)</span>` : ''}
       </div>
-      <div class="opt">
-        <b>흡수</b>
-        <span>${ab.kept.name} 유지, ${ab.material.name} 소모 · 공격 +${ab.gain.atk}, 최대 체력 +${ab.gain.maxHp} (확정)</span>
-        <span>${ab.note}</span>
-        ${ab.candidates.length ? `<span>후보: ${ab.candidates.map((c) => c.effect).join(' / ')} (각 ${INHERIT_CHANCE * 100}%)</span>` : ''}
-      </div>
-      <div class="row">
-        <button class="fuse" data-act="fuse" ${pv.fusion.possible ? '' : 'disabled'}>융합</button>
-        <button class="absorb" data-act="absorb">흡수</button>
-        <button class="ghost" data-act="cancel">취소</button>
-      </div>`;
+      <div class="row"><button class="fuse" data-act="synth">합성</button><button class="ghost" data-act="cancel">취소</button></div>`;
     el.hidden = false;
   }
 
   function renderTools() {
     const opt = (act, cur, list) => list.map(([v, label]) =>
       `<button data-act="${act}" data-v="${v}" aria-pressed="${cur === v}">${label}</button>`).join('');
+    const tog = (key, label) => `<button data-act="toggle" data-v="${key}" aria-pressed="${!!s.test[key]}">${label}</button>`;
+    const L = s.log;
+    const wins = L.battles.filter((b) => b.result === 'win').length;
+    const lastB = L.battles.at(-1);
+    const prepSec = (rec.prepMs + (s.phase === 'prep' ? performance.now() - rec.prepFrom : 0)) / 1000;
     $('#tools').innerHTML = `
-      <p>배치 (누르면 새 전투)</p><div class="row">${opt('scenario', s.scenario, Object.entries(SCENARIOS).map(([k, v]) => [k, v.name]))}</div>
-      <p>상위팩 판매 (시험)</p><div class="row">${opt('premium', s.test.premium ? 'on' : 'off', [['off', '판매 안 함'], ['on', '판매']])}</div>
-      <p>돌연변이</p><div class="row">${opt('mutation', s.test.mutation, [['random', '무작위 10%'], ['on', '항상'], ['off', '없음']])}</div>
-      <p>흡수 계승</p><div class="row">${opt('inherit', s.test.inherit, [['random', '무작위 50%'], ['on', '성공'], ['off', '실패']])}</div>
-      <p>같은 팩 순서로 다시 (시드 ${s.seed})</p><div class="row"><button data-act="again">처음부터 다시</button></div>
+      <p>배치 (누르면 새 원정)</p><div class="row">${opt('scenario', s.scenario, Object.entries(SCENARIOS).map(([k, v]) => [k, v.name]))}</div>
+      <p>기능</p><div class="row">${tog('synth', '영웅 합성')}${tog('premium', '상위팩 판매')}${tog('personGuarantee', '팩마다 사람 1장')}${tog('showEntry', '적 진입 위치 표시')}
+        <button data-act="unlock" aria-pressed="${s.test.unlocked.length > 0}">고급 특성 해금</button></div>
+      <p>합성 결과</p><div class="row">${opt('outcome', s.test.outcome, [['random', '추첨'], ['absorb', '흡수'], ['fuse', '융합'], ['mutant', '돌연변이']])}</div>
+      <p>흡수 계승</p><div class="row">${opt('inherit', s.test.inherit, [['random', '50%'], ['on', '성공'], ['off', '실패']])}</div>
+      <p>같은 팩·적 순서로 처음부터 (시드 ${s.seed})</p><div class="row"><button data-act="again">처음부터 다시</button></div>
       <p>플레이 기록</p>
       <ul class="rec">
-        <li>첫 배치까지 ${rec.firstDeploy === null ? '아직 없음' : `${(rec.firstDeploy / 1000).toFixed(1)}초`}</li>
-        <li>준비(정리) 시간 합계 ${((rec.prepMs + (s.phase === 'prep' ? performance.now() - rec.prepFrom : 0)) / 1000).toFixed(0)}초</li>
-        <li>팩 ${s.stats.packs} · 제작 ${s.stats.crafted} · 배치 ${s.stats.deployed} · 장착 ${s.stats.equipped} · 판매 ${s.stats.sold} · 융합 ${s.stats.fused} · 흡수 ${s.stats.absorbed}</li>
+        <li>경제: 스테이지 시작 ${L.stageStartGold}G · 팩 소비 ${L.packGold}G · 판매 수익 ${L.sellGold}G · 팩을 살 수 없던 전투 ${L.cantAfford}회</li>
+        <li>카드: 팩 ${L.packs}개 · 사람 없는 팩 ${L.packs ? pct(L.packsNoPerson / L.packs) : '-'} · 사람 연속 미등장 최대 ${L.maxNoPersonStreak}팩 · 첫 제작까지 ${L.firstCraftPack ?? '-'}팩 · 판매 ${L.sold}장(획득 ${L.cardsGot}장 중 ${L.cardsGot ? pct(L.sold / L.cardsGot) : '-'})</li>
+        <li>조작: 제작 ${L.crafted} · 배치 ${L.deployed}(이번 스테이지 ${L.stageDeploys}) · 이동 ${L.moved} · 교환 ${L.swapped} · 장착 ${L.equipped} · 합성 ${L.synth.length}${L.synth.length ? ` (${L.synth.map((x) => ({ absorb: '흡수', fuse: '융합', mutant: '돌연변이' })[x.outcome]).join(', ')})` : ''}</li>
+        <li>시간: 첫 배치까지 ${rec.firstDeploy === null ? '-' : sec(rec.firstDeploy)} · 준비(정리) 합계 ${prepSec.toFixed(0)}초</li>
+        <li>전투: ${L.battles.length}회 ${wins}승${lastB ? ` · 최근 ${lastB.result === 'win' ? '승리' : lastB.reason === 'timeout' ? '시간 초과 패배' : '지휘자 사망 패배'} ${sec(lastB.timeMs)} · 지휘자 ${lastB.commanderHp}/${lastB.commanderMaxHp} · 생존 영웅 ${lastB.survivors}/${lastB.heroes} · 첫 영웅 사망 ${sec(lastB.firstDeathMs)} · 적 진입 완료 ${sec(lastB.entryDoneMs)}${lastB.commanderSoloMs ? ` · 지휘자 단독 ${sec(lastB.commanderSoloMs)}` : ''}` : ''}</li>
       </ul>`;
   }
 
   function updateTimer() {
-    const left = B.segmentRemaining(s);
-    $('#timer i').style.width = `${(left / s.segmentMs) * 100}%`;
-    $('#timer span').textContent = s.phase === 'battle' ? `${(left / 1000).toFixed(1)}초` : s.phase === 'prep' ? '정지' : '';
+    const t = s.phase === 'battle' ? s.clock : 0;
+    $('#timer i').style.width = `${(t / BATTLE_LIMIT_MS) * 100}%`;
+    $('#timer span').textContent = s.phase === 'battle' ? `전투 ${(s.clock / 1000).toFixed(1)}초` : s.phase === 'prep' ? '준비 (시간제한 없음)' : '';
   }
 
   // ── 전장 그리기 ──
   function draw() {
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#2a2f4a'; ctx.fillRect(0, 0, W, GROUND - 40);
-    ctx.fillStyle = '#3d5a3c'; ctx.fillRect(0, GROUND - 40, W, H);
+    ctx.fillStyle = '#2a2f4a'; ctx.fillRect(0, 0, W, 102);
+    ctx.fillStyle = '#3d5a3c'; ctx.fillRect(0, 102, W, H);
     ctx.fillStyle = '#4a6b47';
-    for (let x = 0; x < W; x += 24) ctx.fillRect(x + ((x / 24) % 2) * 8, GROUND + 40, 10, 3);
+    for (let x = 0; x < W; x += 24) ctx.fillRect(x + ((x / 24) % 2) * 8, 210, 10, 3);
 
-    const walking = s.phase === 'advance' || s.phase === 'doors' || s.phase === 'door';
+    const walking = ['advance', 'doors', 'door'].includes(s.phase);
     if (walking) drawDoors();
-    const walkOffset = walking ? (s.advanceMs / ADVANCE_MS) * WALK_DIST : 0;
-    const marks = s.selection ? [s.selection.a, s.selection.b] : s.picks;
+    if (drag?.on && s.phase === 'prep') drawGrid();
+    if (s.phase === 'prep' && s.test.showEntry) drawEntry();
+    const walkOffset = s.phase === 'advance' ? (s.phaseMs / ADVANCE_MS) * WALK_DIST : walking ? WALK_DIST : 0;
 
-    const units = [];
-    B.living(s.allies).forEach((u, i) => units.push({ u, ...allyPos(i), ally: true }));
-    if (!walking) s.enemies.forEach((u, i) => {
-      if (u.alive || s.clock - u.diedAt < 400) units.push({ u, ...enemyPos(i), ally: false });
-    });
-    units.sort((a, b) => a.y - b.y);
-    for (const { u, x, y, ally } of units) {
-      if (ally) {
-        const X = x + walkOffset;
-        const action = walking ? (s.phase === 'advance' ? 'walk' : 'idle') : u.action;
-        const t = walking ? s.advanceMs : s.clock - u.actionStartMs;
-        if (u.kind !== 'normal') drawAura(u, X, y);
-        drawShadow(X, y, 14);
-        const mark = marks.indexOf(u.id);
-        if (mark >= 0) drawPick(X, y, mark + 1);
-        drawHero(ctx, sheet, u.hero, action, t, X, y, 1, false);
-        if (!walking) drawHp(u, X, y - 40);
-        if (u.kind !== 'normal') {
-          ctx.font = 'bold 8px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = u.color;
-          ctx.fillText(u.name, X, y - 44);
-        }
-      } else {
-        drawEnemy(u, x, y);
+    const list = [];
+    for (const u of s.allies) {
+      if (u.alive || (s.phase === 'battle' && s.clock - u.diedAt < 400)) list.push(u);
+    }
+    if (!walking && s.phase !== 'return') for (const u of s.enemies) if (u.alive || s.clock - u.diedAt < 400) list.push(u);
+    list.sort((a, b) => a.y - b.y);
+    for (const u of list) {
+      if (u.side === 'enemy') { drawEnemy(u); continue; }
+      const X = u.x + walkOffset;
+      ctx.globalAlpha = u.alive ? 1 : Math.max(0, 1 - (s.clock - u.diedAt) / 400);
+      if (u.kind === 'fused' || u.kind === 'mutant') drawAura(u, X, u.y);
+      drawShadow(X, u.y, 12);
+      if (s.picks.includes(u.id) || s.synth?.inheritor === u.id || s.synth?.sacrifice === u.id) drawPick(X, u.y);
+      const { action, t } = pose(u, walking);
+      if (u.commander) drawCommander(action, t, X, u.y, u.left);
+      else drawHero(ctx, sheet, u.hero, action, t, X, u.y, 1, u.left);
+      ctx.globalAlpha = 1;
+      if (!walking) drawHp(u, X, u.y - (u.commander ? 50 : 42));
+      if (u.commander) label(X, u.y - 54, '지휘자', '#ffc762');
+      else if (u.kind !== 'normal') label(X, u.y - 46, u.name, u.color);
+    }
+  }
+
+  function pose(u, walking) {
+    if (walking) return { action: s.phase === 'advance' ? 'walk' : 'idle', t: s.phaseMs };
+    if (s.phase === 'return') return { action: 'walk', t: s.phaseMs };
+    const t = s.clock - u.actionStartMs;
+    if (s.phase === 'battle') {
+      if (u.action === 'attack' && t < (u.commander ? 560 : 640)) return { action: 'attack', t };
+      if (u.action === 'hit' && t < (u.commander ? 400 : 320)) return { action: 'hit', t };
+      if (u.moving) return { action: 'walk', t: s.clock };
+    }
+    return { action: 'idle', t: s.phase === 'battle' ? s.clock : performance.now() };
+  }
+
+  // 지휘자 battle-v3 시트: 대기 160ms·공격 70ms·피격 50ms, 행마다 8칸. 걷기 행이 없어 이동 중에는 대기 동작.
+  function drawCommander(action, t, x, y, left) {
+    const key = CMD.rows[action] ? action : 'idle';
+    let [row, ms] = CMD.rows[key];
+    let frame = Math.floor(Math.max(0, t) / ms);
+    if (key !== 'idle' && frame >= 8) { row = 0; frame = 0; }
+    const sc = CMD.scale;
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.translate(Math.round(x), Math.round(y));
+    ctx.scale(left ? -sc : sc, sc);
+    ctx.drawImage(cmdSheet, (frame % 8) * CMD.w, row * CMD.h, CMD.w, CMD.h, -CMD.fx, -CMD.fy, CMD.w, CMD.h);
+    ctx.restore();
+  }
+
+  function drawGrid() {
+    const p = drag.cx !== undefined ? toCanvas(drag.cx, drag.cy) : null;
+    const target = p && !unitAt(p.x, p.y) ? B.nearestEmpty(s, p.x, p.y) : null;
+    for (let r = 0; r < GRID.rows; r++) {
+      for (let c = 0; c < GRID.cols; c++) {
+        const { x, y } = B.cellPos({ c, r });
+        const used = B.occupant(s, { c, r });
+        const hot = target && target.c === c && target.r === r;
+        ctx.fillStyle = hot ? '#ffc76288' : used ? '#0000' : '#ffffff18';
+        ctx.strokeStyle = hot ? '#ffc762' : '#ffffff40';
+        ctx.beginPath(); ctx.ellipse(x, y, 10, 5, 0, 0, 7); ctx.fill(); ctx.stroke();
       }
     }
+  }
+
+  function drawEntry() {
+    s.waveInfo.forEach((w, i) => {
+      const [y0, y1] = LANES[w.lane].y;
+      const y = (y0 + y1) / 2 + (i - 1) * 3;
+      ctx.fillStyle = '#ff6b6b55';
+      ctx.fillRect(W - 14, y0 - 8, 12, y1 - y0 + 8);
+      ctx.fillStyle = '#ff9f8a';
+      ctx.beginPath(); ctx.moveTo(W - 30, y - 12); ctx.lineTo(W - 44, y - 6); ctx.lineTo(W - 30, y); ctx.fill();
+      ctx.font = 'bold 8px sans-serif'; ctx.textAlign = 'right';
+      ctx.fillText(`${i + 1}`, W - 18, y - 4);
+    });
+  }
+
+  function label(x, y, text, color) {
+    ctx.font = 'bold 8px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
   }
 
   function drawAura(u, x, y) {
     const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 300);
     ctx.save();
-    ctx.globalAlpha = 0.35 + 0.25 * pulse;
+    ctx.globalAlpha = 0.3 + 0.2 * pulse;
     ctx.fillStyle = u.kind === 'mutant' ? `hsl(${(performance.now() / 8) % 360} 90% 70%)` : u.color;
-    ctx.beginPath(); ctx.ellipse(x, y - 18, 20, 26, 0, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x, y - 18, 18, 24, 0, 0, 7); ctx.fill();
     ctx.restore();
   }
 
-  function drawPick(x, y, n) {
+  function drawPick(x, y) {
     ctx.strokeStyle = '#ffc762'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.ellipse(x, y, 18, 6, 0, 0, 7); ctx.stroke();
-    ctx.fillStyle = '#ffc762'; ctx.beginPath(); ctx.arc(x + 16, y - 36, 6, 0, 7); ctx.fill();
-    ctx.fillStyle = '#171929'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(String(n), x + 16, y - 33);
+    ctx.beginPath(); ctx.ellipse(x, y, 16, 6, 0, 0, 7); ctx.stroke();
   }
 
   function drawShadow(x, y, r) {
@@ -352,40 +520,38 @@ export async function mount(root, { seed } = {}) {
   }
 
   function drawHp(u, x, y) {
-    const w = 26;
+    const w = 24;
     ctx.fillStyle = '#000a'; ctx.fillRect(x - w / 2 - 1, y - 1, w + 2, 5);
-    ctx.fillStyle = u.side === 'ally' ? '#6ee07a' : '#ff6b6b';
-    ctx.fillRect(x - w / 2, y, (w * u.hp) / u.maxHp, 3);
+    ctx.fillStyle = u.side === 'ally' ? (u.commander ? '#ffc762' : '#6ee07a') : '#ff6b6b';
+    ctx.fillRect(x - w / 2, y, (w * Math.max(0, u.hp)) / u.maxHp, 3);
   }
 
-  function drawEnemy(u, x, y) {
+  function drawEnemy(u) {
     const big = u.type === 'ogre';
-    const r = big ? 20 : 13;
+    const r = big ? 15 : 10;
     const dead = !u.alive;
     ctx.globalAlpha = dead ? Math.max(0, 1 - (s.clock - u.diedAt) / 400) : 1;
-    drawShadow(x, y, r);
+    drawShadow(u.x, u.y, r);
     const t = s.clock - u.actionStartMs;
-    const lunge = u.action === 'attack' && t < 320 ? -Math.sin((t / 320) * Math.PI) * 8 : 0;
+    const lunge = u.action === 'attack' && t < 320 ? -Math.sin((t / 320) * Math.PI) * 6 : 0;
     const shake = u.action === 'hit' && t < 240 ? Math.sin(t / 20) * 2 : 0;
-    const bob = Math.sin(s.clock / 260 + u.id) * 1.5;
+    const bob = u.moving ? Math.abs(Math.sin(s.clock / 120 + u.id)) * -2 : Math.sin(s.clock / 260 + u.id);
+    const x = u.x + lunge + shake;
     ctx.fillStyle = u.action === 'hit' && t < 120 ? '#fff' : big ? '#8a5a9e' : '#6f9e4a';
-    ctx.beginPath();
-    ctx.ellipse(x + lunge + shake, y - r + bob, r, r * 0.9, 0, 0, 7);
-    ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x, u.y - r + bob, r, r * 0.9, 0, 0, 7); ctx.fill();
     ctx.fillStyle = '#1a1424';
-    ctx.fillRect(x + lunge + shake - r * 0.5, y - r * 1.2 + bob, 3, 3);
-    ctx.fillRect(x + lunge + shake - r * 0.1, y - r * 1.2 + bob, 3, 3);
+    ctx.fillRect(x - r * 0.5, u.y - r * 1.2 + bob, 2, 2);
+    ctx.fillRect(x - r * 0.1, u.y - r * 1.2 + bob, 2, 2);
     ctx.globalAlpha = 1;
-    if (!dead) drawHp(u, x, y - r * 2 - 6);
+    if (!dead) drawHp(u, u.x, u.y - r * 2 - 5);
   }
 
   function drawDoors() {
     s.doors.forEach((d, i) => {
-      const x = 270 + i * 46, y = GROUND - 8;
+      const x = 260 + i * 50, y = 150;
       const lit = s.chosenDoor?.type === d.type;
       ctx.fillStyle = '#1b1626'; ctx.fillRect(x - 17, y - 56, 34, 56);
-      ctx.fillStyle = d.type === 'shop' ? '#d9a441' : '#6a8be0';
-      if (lit) ctx.fillStyle = '#ffe08a';
+      ctx.fillStyle = lit ? '#ffe08a' : d.type === 'shop' ? '#d9a441' : '#6a8be0';
       ctx.fillRect(x - 14, y - 53, 28, 53);
       ctx.fillStyle = '#1b1626';
       ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center';
@@ -399,5 +565,5 @@ export async function mount(root, { seed } = {}) {
   draw();
   requestAnimationFrame(frame);
   // 브라우저 자동 점검용 읽기 창구
-  window.cartura = { get state() { return s; } };
+  window.cartura = { get state() { return s; }, B };
 }
