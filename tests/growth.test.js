@@ -1,8 +1,8 @@
-// task-4 준비 턴 추가 요구사항: 전체 재추첨, 융합·흡수, 공용 스킬 (docs/specs/task-4.md)
+// task-4 전장 성장 필수 기능: 융합·흡수, 공용 스킬, 특성·장비 처리 (docs/specs/task-4.md)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as B from '../src/battle/battle.js';
-import { START_GOLD, REROLL_COST, ABSORB_GAIN, COMMON_SLOTS, FUSIONS, SKILL_MAX_LEVEL } from '../src/battle/config.js';
+import { START_GOLD, ABSORB_GAIN, COMMON_SLOTS, FUSIONS, SKILL_MAX_LEVEL, STORAGE_SIZE } from '../src/battle/config.js';
 
 const run = (s, ms, step = 10) => { for (let t = 0; t < ms; t += step) B.advance(s, Math.min(step, ms - t)); };
 const sturdy = (s) => { for (const u of [...s.allies, ...s.enemies]) { u.hp = u.maxHp = 1e6; } return s; };
@@ -10,55 +10,6 @@ const kp = (test = {}) => B.createBattle({ seed: 5, scenario: 'knightPriest', te
 const ally = (s, name) => B.living(s.allies).find((u) => u.name === name);
 const select = (s, a, b) => { B.pickAlly(s, a.id); B.pickAlly(s, b.id); };
 const skillIds = (u) => u.skills.map((k) => `${k.id}${k.level}`);
-
-// ── 전체 재추첨 ──
-test('전체 재추첨: 15→10→5→0, 부족하면 아무것도 바뀌지 않는다', () => {
-  const s = B.createBattle({ seed: 3 });
-  assert.equal(s.gold, START_GOLD);
-  for (const g of [10, 5, 0]) {
-    assert.equal(B.reroll(s), true);
-    assert.equal(s.gold, g);
-  }
-  const hand = [...s.hand];
-  assert.equal(B.canReroll(s), false);
-  assert.equal(B.reroll(s), false);
-  assert.equal(s.gold, 0);
-  assert.deepEqual(s.hand, hand);
-});
-
-test('재추첨 후에도 개별 교체 잔여 횟수와 턴은 유지되고 매칭 미리보기가 갱신된다', () => {
-  const s = B.createBattle({ seed: 8 });
-  B.reroll(s);
-  assert.equal(s.swapsLeft, 1);
-  assert.equal(s.turn, 1);
-  assert.equal(s.hand.length, 3);
-  assert.deepEqual(B.preview(s), B.preview({ hand: [...s.hand] }));
-  assert.equal(B.swapCard(s, 0), true, '재추첨 후 개별 교체 가능');
-});
-
-test('재추첨은 준비 중에만, 모든 준비 턴에서 가능하다', () => {
-  const s = B.createBattle({ seed: 9 });
-  B.startBattle(sturdy(s));
-  assert.equal(B.reroll(s), false);
-  assert.equal(s.gold, START_GOLD);
-  run(s, 7000);
-  assert.equal(s.phase, 'prep');
-  assert.equal(B.reroll(s), true);
-  assert.equal(s.gold, START_GOLD - REROLL_COST);
-});
-
-// ── 공용 스킬 기본 칸 ──
-test('일반 영웅은 공용 스킬 1/2로 소환된다', () => {
-  const s = B.createBattle({ seed: 4 });
-  s.hand = ['C', 'C', 'C'];
-  B.startBattle(s);
-  for (const u of s.allies) {
-    assert.equal(u.skills.length, 1);
-    assert.equal(u.slots, COMMON_SLOTS.normal);
-    assert.ok(u.pool.includes(u.skills[0].id));
-    assert.equal(u.skills[0].level, 1);
-  }
-});
 
 // ── 선택창 ──
 test('아군 두 명을 차례로 고르면 선택창이 열리고 융합 결과는 ??로 숨긴다', () => {
@@ -233,7 +184,7 @@ test('흡수는 체력 비율을 유지하며 최대 체력이 오른다', () =>
   k.hp = k.maxHp / 2;
   select(s, k, ally(s, '사제'));
   B.absorb(s);
-  assert.equal(k.maxHp, 160 + ABSORB_GAIN.maxHp);
+  assert.equal(k.baseHp, 160 + ABSORB_GAIN.maxHp);
   assert.equal(k.hp, Math.round(k.maxHp / 2));
 });
 
@@ -261,7 +212,7 @@ test('가득 찬 칸: 새 스킬 계승 성공 시 교체 또는 포기, 선택 
     assert.equal(s.lastResult.outcome, 'choose');
     assert.ok(s.pendingInherit);
     assert.equal(B.startBattle(s), false);
-    assert.equal(B.reroll(s), false);
+    assert.equal(B.buyPack(s), null);
     assert.equal(B.resolveInherit(s, choice), true);
     assert.equal(s.pendingInherit, null);
     assert.equal(k.atk, atk + 3, '포기해도 능력치 상승 유지');
@@ -341,4 +292,74 @@ test('돌연변이 확률 무작위 모드는 대략 10%', () => {
     if (s.lastResult.mutant) mut++;
   }
   assert.ok(mut > 70 && mut < 130, `mut=${mut}`);
+});
+
+// ── 특성·장비 (시험용 가정) ──
+test('일반 영웅은 공용 스킬 1/2로 배치된다', () => {
+  const s = B.createBattle({ seed: 4, scenario: 'storage5' });
+  const job = B.craft(s, s.storage[0].id, s.storage[1].id);
+  const u = B.deploy(s, job.id);
+  assert.equal(u.skills.length, 1);
+  assert.equal(u.slots, COMMON_SLOTS.normal);
+  assert.ok(u.pool.includes(u.skills[0].id));
+});
+
+test('선택창에 남을 특성과 돌려받을 장비를 표시한다', () => {
+  const s = B.createBattle({ seed: 2, scenario: 'gearReturn' });
+  const [k, p] = B.living(s.allies);
+  select(s, k, p);
+  const pv = B.selectionPreview(s);
+  assert.equal(pv.keepTrait, 'brave');
+  assert.equal(pv.keepGear, 'ring');
+  assert.equal(pv.returnGear, 'armor');
+  assert.equal(pv.returnOverflow, true, '보관함 6/6이라 반환 장비가 넘친다');
+});
+
+test('융합: 첫 영웅의 특성·장비 유지, 둘째 장비는 반환되어 보관 한도를 다시 검사한다', () => {
+  const s = B.createBattle({ seed: 2, scenario: 'gearReturn', test: { mutation: 'off' } });
+  const [k, p] = B.living(s.allies);
+  select(s, k, p);
+  assert.equal(B.fuse(s), true);
+  const f = ally(s, '성기사');
+  assert.equal(f.trait, 'brave');
+  assert.equal(f.gear, 'ring');
+  assert.equal(s.storage.length, STORAGE_SIZE);
+  assert.deepEqual(s.waiting.map((c) => c.gear), ['armor'], '넘친 장비는 대기');
+  assert.equal(B.cardsToClear(s), 1);
+  assert.equal(B.startBattle(s), false, '정리 전 전투 잠금');
+  assert.equal(B.sell(s, s.storage[0].id), true);
+  assert.equal(B.cardsToClear(s), 0, '판매하면 대기 장비가 자동으로 들어가고 잠금 해제');
+  assert.equal(B.startBattle(s), true);
+});
+
+test('흡수: 첫 영웅의 특성·장비 유지, 둘째 장비 반환, 영구 카드는 건드리지 않는다', () => {
+  const s = B.createBattle({ seed: 2, scenario: 'gearReturn', test: { inherit: 'on' } });
+  const [k, p] = B.living(s.allies);
+  B.sell(s, s.storage[0].id); // 5/6로 만들어 반환 장비가 보관함에 들어가게
+  select(s, k, p);
+  B.absorb(s);
+  assert.equal(k.trait, 'brave');
+  assert.equal(k.gear, 'ring');
+  assert.equal(s.storage.length, STORAGE_SIZE);
+  assert.equal(s.waiting.length, 0);
+  assert.ok(s.storage.some((c) => c.kind === 'gear' && c.gear === 'armor'));
+  assert.deepEqual(skillIds(k), ['strike1', 'regen1']);
+});
+
+test('같은 팩 순서에서 두 영웅 유지·융합·흡수 결과를 각각 비교할 수 있다', () => {
+  const runWith = (choice) => {
+    const s = B.createBattle({ seed: 33, scenario: 'knightPriest', test: { mutation: 'off', inherit: 'off' } });
+    if (choice !== 'keep') {
+      select(s, ally(s, '기사'), ally(s, '사제'));
+      choice === 'fuse' ? B.fuse(s) : B.absorb(s);
+    }
+    const pack = B.buyPack(s).map(B.cardLabel);
+    return { pack, field: B.living(s.allies).map((u) => u.name) };
+  };
+  const keep = runWith('keep'), fuse = runWith('fuse'), abs = runWith('absorb');
+  assert.deepEqual(keep.field, ['기사', '사제', '궁수']);
+  assert.deepEqual(fuse.field, ['성기사', '궁수']);
+  assert.deepEqual(abs.field, ['기사', '궁수']);
+  assert.deepEqual(fuse.pack, keep.pack, '융합해도 팩 순서 동일');
+  assert.deepEqual(abs.pack, keep.pack, '흡수해도 팩 순서 동일');
 });

@@ -1,6 +1,6 @@
 // task-4 전투 시제품 화면. 판정은 battle.js가 하고 여기서는 그리기·입력만 담당한다.
 import * as B from './battle.js';
-import { HEROES, ADVANCE_MS, VICTORY_GOLD, REROLL_COST, SKILLS, SCENARIOS, INHERIT_CHANCE } from './config.js';
+import { HEROES, ADVANCE_MS, VICTORY_GOLD, SKILLS, SCENARIOS, INHERIT_CHANCE, PACKS, STORAGE_SIZE, SELL_PRICE, FIELD_LIMIT, TRAITS, GEARS, WEAPONS } from './config.js';
 import { loadHeroes, drawHero } from '../../assets/heroes/sprites.js';
 
 const W = 360, H = 216, GROUND = 150, WALK_DIST = 70;
@@ -11,6 +11,16 @@ const enemyPos = (i) => ({ x: 236 + (i % 2) * 40 + Math.floor(i / 2) * 26, y: GR
 // 받침에 따라 조사 선택 (이/가, 을/를)
 const josa = (w, a, b) => { const c = w.charCodeAt(w.length - 1) - 0xac00; return w + (c >= 0 && c <= 11171 && c % 28 ? a : b); };
 const skillText = (u) => u.skills.map((k) => `${SKILLS[k.id].name} Lv${k.level}`).join(', ') || '없음';
+const traitText = (t) => (t ? `${TRAITS[t].name}(${TRAITS[t].desc})` : '없음');
+const gearText = (g) => (g ? `${GEARS[g].name}(${GEARS[g].desc})` : '없음');
+const esc = (x) => String(x).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+function cardSub(c) {
+  if (c.kind === 'person') return TRAITS[c.trait].desc;
+  if (c.kind === 'weapon') return `→ ${HEROES[WEAPONS[c.weapon].card].name}`;
+  if (c.kind === 'gear') return GEARS[c.gear].desc;
+  return `특성 ${TRAITS[c.trait].name}`;
+}
+const kindName = { person: '사람', weapon: '무기', gear: '장비', job: '직업' };
 const kindText = (u) => (u.kind === 'mutant' ? '돌연변이 융합' : u.kind === 'fused' ? '융합' : '일반');
 
 function heroCard(u, label) {
@@ -19,6 +29,7 @@ function heroCard(u, label) {
     <small>${label}</small>
     <b>${u.name}</b>
     <span>체력 ${Math.round(u.hp)}/${u.maxHp} · 공격 ${st.atk}${u.heal ? ` · 회복 ${st.heal}` : ''}</span>
+    <span>특성: ${traitText(u.trait)} · 장비: ${gearText(u.gear)}</span>
     <span>공용 ${u.skills.length}/${u.slots}: ${skillText(u)}</span>
     <span class="dim">고유: ${u.unique} (계승 불가)</span>
   </div>`;
@@ -31,25 +42,52 @@ export async function mount(root, { seed } = {}) {
   canvas.width = W; canvas.height = H;
   const sheet = await loadHeroes();
   let s = B.createBattle({ seed: seed ?? (Date.now() % 2 ** 31) });
+  let sel = []; // 화면에서 고른 카드 id (사람+무기 두 장까지)
+  // 플레이 기록 (기획서: 첫 배치 시간, 배치·판매 수, 정리 시간)
+  let rec = { start: performance.now(), firstDeploy: null, prepMs: 0, prepFrom: performance.now() };
+  const resetRec = () => { rec = { start: performance.now(), firstDeploy: null, prepMs: 0, prepFrom: performance.now() }; };
+  const newBattle = (opts) => { s = B.createBattle({ test: s.test, ...opts }); sel = []; resetRec(); };
 
   // ── 입력 ──
   root.addEventListener('click', (e) => {
     const btn = e.target.closest('button');
     if (!btn || btn.disabled) return;
     const { act, i, v } = btn.dataset;
-    if (act === 'swap') B.swapCard(s, Number(i));
-    else if (act === 'reroll') B.reroll(s);
-    else if (act === 'fight') B.startBattle(s);
-    else if (act === 'door') B.chooseDoor(s, Number(i));
-    else if (act === 'retry') s = B.restart(s);
+    const id = Number(i);
+    if (act === 'card') tapCard(id);
+    else if (act === 'buy') { B.buyPack(s, v); sel = []; }
+    else if (act === 'sell') { B.sell(s, id); sel = []; }
+    else if (act === 'craft') { B.craft(s, sel[0], sel[1]); sel = []; }
+    else if (act === 'deploy') {
+      if (B.deploy(s, id) && rec.firstDeploy === null) rec.firstDeploy = performance.now() - rec.start;
+      sel = [];
+    } else if (act === 'equip') { B.equip(s, sel[0], id); sel = []; }
+    else if (act === 'unsel') sel = [];
+    else if (act === 'fight') {
+      if (B.startBattle(s)) { rec.prepMs += performance.now() - rec.prepFrom; sel = []; }
+    } else if (act === 'door') B.chooseDoor(s, id);
+    else if (act === 'retry') { s = B.restart(s); sel = []; resetRec(); }
+    else if (act === 'again') newBattle({ seed: s.seed, scenario: s.scenario });
     else if (act === 'fuse') B.fuse(s);
     else if (act === 'absorb') B.absorb(s);
     else if (act === 'cancel') B.cancelSelection(s);
     else if (act === 'replace') B.resolveInherit(s, i === 'giveup' ? null : Number(i));
-    else if (act === 'scenario') s = B.createBattle({ seed: Date.now() % 2 ** 31, scenario: v, test: s.test });
+    else if (act === 'scenario') newBattle({ seed: Date.now() % 2 ** 31, scenario: v });
+    else if (act === 'premium') s.test.premium = v === 'on';
     else if (act === 'mutation' || act === 'inherit') s.test[act] = v;
     renderPanel();
   });
+
+  // 카드 탭: 같은 카드면 해제, 사람과 무기를 차례로 누르면 제작 미리보기
+  function tapCard(id) {
+    if (s.phase !== 'prep') return;
+    if (sel.includes(id)) { sel = sel.filter((x) => x !== id); return; }
+    const c = B.findCard(s, id);
+    const first = sel.length === 1 ? B.findCard(s, sel[0]) : null;
+    if (first && ((first.kind === 'person' && c.kind === 'weapon') || (first.kind === 'weapon' && c.kind === 'person'))) {
+      sel = first.kind === 'person' ? [first.id, id] : [id, first.id];
+    } else sel = [id];
+  }
 
   // 전장 터치: 가장 가까운 살아 있는 아군을 고른다 (준비 중에만)
   canvas.addEventListener('click', (e) => {
@@ -76,7 +114,7 @@ export async function mount(root, { seed } = {}) {
       last = now;
       const before = s.phase + s.turn;
       B.advance(s, dt);
-      if (before !== s.phase + s.turn) renderPanel();
+      if (before !== s.phase + s.turn) { if (s.phase === 'prep') rec.prepFrom = performance.now(); renderPanel(); }
       else updateTimer();
       draw();
     }
@@ -92,25 +130,14 @@ export async function mount(root, { seed } = {}) {
     const p = s.phase;
     const busy = !!(s.selection || s.pendingInherit);
     const prep = p === 'prep' && !busy;
-    $('#hand').innerHTML = s.hand.map((c, i) => `
-      <div class="card c${c}">
-        <b>${c}</b><span>${HEROES[c].name}</span>
-        <button data-act="swap" data-i="${i}" ${prep && s.swapsLeft > 0 ? '' : 'disabled'}>교체</button>
-      </div>`).join('');
-    const m = B.preview(s);
-    $('#preview').textContent = m.summons.length
-      ? `${HEROES[m.card].name} ${m.count}장 일치 → 1성 ${HEROES[m.card].name} ${m.summons.length}명 소환`
-      : '일치 없음 → 추가 소환 없이 전투';
-    $('#swaps').textContent = p === 'prep' ? `교체 ${s.swapsLeft}회 남음` : '';
-    const rr = $('#reroll');
-    rr.textContent = `전체 재추첨 · ${REROLL_COST}G`;
-    rr.disabled = !B.canReroll(s);
+    renderCards(prep);
     const fight = $('#fight');
-    fight.disabled = !prep;
-    fight.textContent = p === 'battle' ? '전투 중…' : '전투';
+    const clear = B.cardsToClear(s);
+    fight.disabled = !B.canStart(s);
+    fight.textContent = p === 'battle' ? '전투 중…' : clear ? `카드 ${clear}장을 더 정리해 주세요` : '전투';
 
     let msg = {
-      prep: '카드를 정하고 전투를 누르세요. 전장의 아군 두 명을 차례로 터치하면 융합·흡수를 고를 수 있습니다.',
+      prep: '카드팩을 열고 사람+무기로 직업을 만들어 배치하세요. 전장의 아군 두 명을 터치하면 융합·흡수. 그대로 전투해도 됩니다.',
       battle: '자동전투 중',
       advance: `승리! +${VICTORY_GOLD} 골드 · 문으로 전진 중…`,
       doors: '승리! 다음 목적지를 고르세요.',
@@ -119,7 +146,7 @@ export async function mount(root, { seed } = {}) {
     }[p];
     if (p === 'prep' && s.picks.length === 1) {
       const u = B.findUnit(s, s.picks[0]);
-      msg = `① ${u.name} 선택 (공용 ${u.skills.length}/${u.slots}: ${skillText(u)}) — 함께할 아군을 하나 더 터치하세요. 같은 영웅을 다시 누르면 해제.`;
+      msg = `① ${u.name} 선택 (특성 ${traitText(u.trait)}, 장비 ${gearText(u.gear)}, 공용 ${u.skills.length}/${u.slots}: ${skillText(u)}) — 함께할 아군을 하나 더 터치하세요. 같은 영웅을 다시 누르면 해제.`;
     }
     $('#msg').textContent = msg;
     $('#result').innerHTML = resultHtml();
@@ -137,9 +164,53 @@ export async function mount(root, { seed } = {}) {
     renderTools();
   }
 
+  function renderCards(prep) {
+    const shop = Object.entries(PACKS).filter(([, p]) => !p.test || s.test.premium);
+    $('#shop').innerHTML = shop.map(([k, p]) =>
+      `<button data-act="buy" data-v="${k}" ${B.canBuy(s, k) ? '' : 'disabled'}>${p.name} ${p.price}G · ${p.size}장</button>`).join('');
+    const fresh = new Set(s.lastPack ?? []);
+    const cardBtn = (c, wait) => `<button class="cardx k-${c.kind}${sel.includes(c.id) ? ' on' : ''}${fresh.has(c.id) ? ' new' : ''}${wait ? ' wait' : ''}"
+      data-act="card" data-i="${c.id}" ${prep ? '' : 'disabled'}><small>${kindName[c.kind]}</small><b>${esc(B.cardLabel(c))}</b><span>${esc(cardSub(c))}</span></button>`;
+    const slots = [...s.storage.map((c) => cardBtn(c, false))];
+    while (slots.length < STORAGE_SIZE) slots.push('<div class="slot"></div>');
+    $('#storage').innerHTML = slots.join('');
+    $('#storeHead').textContent = `보관함 ${s.storage.length}/${STORAGE_SIZE} · 전장 ${B.fieldCount(s)}/${FIELD_LIMIT}`;
+    $('#waiting').innerHTML = s.waiting.length
+      ? `<p>대기 ${s.waiting.length}장 — 보관함이 가득 찼습니다. 제작·배치·장착·판매로 칸을 비우면 자동으로 들어갑니다.</p><div class="grid">${s.waiting.map((c) => cardBtn(c, true)).join('')}</div>`
+      : '';
+    $('#act').innerHTML = prep ? actionHtml() : '';
+  }
+
+  function actionHtml() {
+    sel = sel.filter((id) => B.findCard(s, id));
+    if (!sel.length) return '<span class="dim">카드를 눌러 제작·배치·장착·판매할 수 있습니다.</span>';
+    const sellBtn = (id) => `<button data-act="sell" data-i="${id}">판매 +${SELL_PRICE}G</button>`;
+    const unsel = '<button class="ghost2" data-act="unsel">선택 해제</button>';
+    if (sel.length === 2) {
+      const pv = B.craftPreview(s, sel[0], sel[1]);
+      return `<span>${esc(B.cardLabel(B.findCard(s, sel[0])))} + ${esc(B.cardLabel(B.findCard(s, sel[1])))} → <b>${pv.job} 카드</b> (특성 ${traitText(pv.trait)} 유지)</span>
+        <div class="row"><button class="go" data-act="craft">제작</button>${unsel}</div>`;
+    }
+    const c = B.findCard(s, sel[0]);
+    if (c.kind === 'person') return `<span>${esc(B.cardLabel(c))}: 무기 카드를 함께 누르면 직업을 만듭니다.</span><div class="row">${sellBtn(c.id)}${unsel}</div>`;
+    if (c.kind === 'weapon') return `<span>${esc(B.cardLabel(c))}: 사람 카드를 함께 누르면 ${HEROES[WEAPONS[c.weapon].card].name}가 됩니다.</span><div class="row">${sellBtn(c.id)}${unsel}</div>`;
+    if (c.kind === 'job') {
+      const full = B.fieldCount(s) >= FIELD_LIMIT;
+      return `<span>${esc(B.cardLabel(c))} (특성 ${traitText(c.trait)})${full ? ' — 전장이 가득 차 배치할 수 없습니다. 카드는 보존됩니다.' : ''}</span>
+        <div class="row"><button class="go" data-act="deploy" data-i="${c.id}" ${full ? 'disabled' : ''}>배치 (${B.fieldCount(s)}/${FIELD_LIMIT})</button>${sellBtn(c.id)}${unsel}</div>`;
+    }
+    return `<span>${esc(B.cardLabel(c))} (${GEARS[c.gear].desc}) — 장착할 영웅을 고르세요. 기존 장비는 보관함으로 돌아옵니다.</span>
+      <div class="row">${B.living(s.allies).map((u) => `<button class="go" data-act="equip" data-i="${u.id}">${u.name}${u.gear ? `(${GEARS[u.gear].name})` : ''}</button>`).join('')}${sellBtn(c.id)}${unsel}</div>`;
+  }
+
   function resultHtml() {
     const r = s.lastResult;
     if (!r) return '';
+    if (r.type === 'pack') return `<b>${r.pack} 개봉</b><span>${r.cards.map(esc).join(' · ')}</span>`;
+    if (r.type === 'craft') return `<b>${r.card} 제작</b><span>특성 ${traitText(r.trait)} 유지</span>`;
+    if (r.type === 'deploy') return `<b>${r.name} 배치</b><span>특성 ${traitText(r.trait)}</span>`;
+    if (r.type === 'sell') return `<b>${r.card} 판매 +${r.gold}G</b>`;
+    if (r.type === 'equip') return `<b>${r.name}에게 ${GEARS[r.gear].name} 장착</b>${r.returned ? `<span>${GEARS[r.returned].name}은(는) 보관함으로 돌아왔습니다</span>` : ''}`;
     const u = B.findUnit(s, r.unitId);
     if (r.type === 'fuse') {
       return `<b>${r.mutant ? '✨ 돌연변이! ' : ''}${r.from.join(' + ')} → ${r.name}</b>
@@ -176,6 +247,7 @@ export async function mount(root, { seed } = {}) {
     const ab = pv.absorb;
     el.innerHTML = `<h3>두 영웅을 어떻게 할까요?</h3>
       <div class="pair">${heroCard(pv.a, '① 첫 영웅')}${heroCard(pv.b, '② 둘째 영웅')}</div>
+      <p class="keep">남는 특성: <b>${traitText(pv.keepTrait)}</b> · 유지 장비: ${gearText(pv.keepGear)}${pv.returnGear ? ` · 반환 장비: ${GEARS[pv.returnGear].name}${pv.returnOverflow ? ' (보관함이 가득 차 대기로 갑니다)' : ''}` : ''}</p>
       <div class="opt">
         <b>융합</b>
         ${pv.fusion.possible ? '<span>새 직업 1명 → <em class="q">??</em> (실행 후 공개)</span>' : `<span class="warn">융합 불가: ${pv.fusion.reason}</span>`}
@@ -199,8 +271,16 @@ export async function mount(root, { seed } = {}) {
       `<button data-act="${act}" data-v="${v}" aria-pressed="${cur === v}">${label}</button>`).join('');
     $('#tools').innerHTML = `
       <p>배치 (누르면 새 전투)</p><div class="row">${opt('scenario', s.scenario, Object.entries(SCENARIOS).map(([k, v]) => [k, v.name]))}</div>
+      <p>상위팩 판매 (시험)</p><div class="row">${opt('premium', s.test.premium ? 'on' : 'off', [['off', '판매 안 함'], ['on', '판매']])}</div>
       <p>돌연변이</p><div class="row">${opt('mutation', s.test.mutation, [['random', '무작위 10%'], ['on', '항상'], ['off', '없음']])}</div>
-      <p>흡수 계승</p><div class="row">${opt('inherit', s.test.inherit, [['random', '무작위 50%'], ['on', '성공'], ['off', '실패']])}</div>`;
+      <p>흡수 계승</p><div class="row">${opt('inherit', s.test.inherit, [['random', '무작위 50%'], ['on', '성공'], ['off', '실패']])}</div>
+      <p>같은 팩 순서로 다시 (시드 ${s.seed})</p><div class="row"><button data-act="again">처음부터 다시</button></div>
+      <p>플레이 기록</p>
+      <ul class="rec">
+        <li>첫 배치까지 ${rec.firstDeploy === null ? '아직 없음' : `${(rec.firstDeploy / 1000).toFixed(1)}초`}</li>
+        <li>준비(정리) 시간 합계 ${((rec.prepMs + (s.phase === 'prep' ? performance.now() - rec.prepFrom : 0)) / 1000).toFixed(0)}초</li>
+        <li>팩 ${s.stats.packs} · 제작 ${s.stats.crafted} · 배치 ${s.stats.deployed} · 장착 ${s.stats.equipped} · 판매 ${s.stats.sold} · 융합 ${s.stats.fused} · 흡수 ${s.stats.absorbed}</li>
+      </ul>`;
   }
 
   function updateTimer() {
