@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>카르투라 · 지휘자 동작</title>
+<style>
+body{background:#171929;color:#fff3d2;text-align:center;font:16px system-ui;margin:5vh auto;max-width:660px}
+canvas{width:100%;image-rendering:pixelated}
+button{background:#333751;color:inherit;border:0;border-radius:8px;padding:12px;margin:3px;font:inherit}
+[aria-pressed=true]{background:#ffc762;color:#171929}
+</style>
+<h2>카르투라 · 지휘자 동작</h2>
+<canvas width="640" height="480" aria-label="지휘자"></canvas>
+<div><button aria-pressed="true">전체</button><button>대기</button><button>걷기</button><button>공격</button><button>피격</button></div>
+<button id="pause">멈춤</button><button id="flip">방향 전환</button>
+<script type="module">
+import {loadCommander,drawCommander} from './sprites.js';
+const sheet=await loadCommander(), ctx=document.querySelector('canvas').getContext('2d');
+let mode=0,time=0,last=performance.now(),paused=false,left=false;
+const buttons=document.querySelectorAll('div button');
+buttons.forEach((b,i)=>b.onclick=()=>{
+  buttons[mode].ariaPressed='false'; mode=i; b.ariaPressed='true'; time=0;
+});
+document.querySelector('#pause').onclick=e=>{
+  paused=!paused; e.target.textContent=paused?'재생':'멈춤';
+};
+document.querySelector('#flip').onclick=()=>left=!left;
+function render(t){
+  const cycle=t%4000;
+  const [action,ms]=mode ? [[''],['idle',t],['walk',t],['attack',t%1200],['hit',t%900]][mode]
+    : cycle<800?['idle',cycle]:cycle<2400?['walk',cycle-800]:cycle<3440?['attack',cycle-2400]:['hit',cycle-3440];
+  ctx.fillStyle='#171929';ctx.fillRect(0,0,640,480);
+  ctx.fillStyle="#373458";ctx.beginPath();ctx.ellipse(320,410,100,15,0,0,7);ctx.fill();
+  drawCommander(ctx,sheet,action,ms,320,410,4,left);
+}
+function tick(now){
+  if(!paused) time+=Math.max(0,Math.min(100,now-last));
+  last=now;render(time);requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script></html>
