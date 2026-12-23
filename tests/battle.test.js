@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as B from '../src/battle/battle.js';
 import { matchHand, drawReplacement } from '../src/battle/cards.js';
-import { SEGMENT_MS, MAX_STEP_MS, VICTORY_GOLD, ADVANCE_MS, HAND_SIZE } from '../src/battle/config.js';
+import { SEGMENT_MS, MAX_STEP_MS, VICTORY_GOLD, ADVANCE_MS, HAND_SIZE, START_GOLD } from '../src/battle/config.js';
 import { createRng } from '../src/core/rng.js';
 
 const run = (s, ms, step = 10) => { for (let t = 0; t < ms; t += step) B.advance(s, Math.min(step, ms - t)); };
@@ -226,7 +226,7 @@ test('아군 전멸 시 패배하고 다시 시험할 수 있다', () => {
   const next = B.restart(s, 99);
   assert.equal(next.phase, 'prep');
   assert.equal(next.turn, 1);
-  assert.equal(next.gold, 30);
+  assert.equal(next.gold, START_GOLD, '다시 시험은 시작 골드부터');
   assert.ok(B.living(next.enemies).length > 0);
 });
 
@@ -246,7 +246,7 @@ test('여러 시드로 끝까지 진행해도 전투가 끝나고 골드는 최�
   for (let seed = 1; seed <= 40; seed++) {
     const s = playUntilEnd(seed);
     assert.ok(['advance', 'defeat'].includes(s.phase), `seed=${seed} phase=${s.phase}`);
-    assert.equal(s.gold, s.phase === 'advance' ? VICTORY_GOLD : 0);
+    assert.equal(s.gold, START_GOLD + (s.phase === 'advance' ? VICTORY_GOLD : 0));
   }
 });
 

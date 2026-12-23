@@ -6,6 +6,7 @@
 <title>Cartura · 전투 시제품</title>
 <style>
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;height:100%;background:#171929;color:#fff3d2;font:15px system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 #game{max-width:480px;margin:0 auto;min-height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 10px calc(10px + env(safe-area-inset-bottom))}
 header{display:flex;gap:10px;align-items:center;padding:8px 0}
@@ -30,7 +31,28 @@ button:disabled{opacity:.45;cursor:default}
 #end button{flex:1;min-height:56px;font-weight:700;font-size:17px;background:#333751}
 #end .shop{background:#d9a441;color:#231f34}#end .event{background:#6a8be0;color:#fff}
 #end .retry{background:#ffc762;color:#171929}
-[data-phase=advance] :is(#fight,#hand,#preview,#swaps),[data-phase=doors] :is(#fight,#hand,#preview,#swaps),[data-phase=door] :is(#fight,#hand,#preview,#swaps),[data-phase=defeat] :is(#fight,#hand,#preview,#swaps){display:none}
+#cardbar{display:flex;align-items:center;gap:8px;margin-top:8px}
+#cardbar #swaps{flex:1;margin:0}
+#reroll{background:#333751;padding:0 14px;font-size:14px;font-weight:700}
+#result{background:#2b2442;border:1px solid #ffc76255;border-radius:10px;padding:8px 10px;margin:0 0 8px;display:flex;flex-direction:column;gap:2px;font-size:13px}
+#result b{color:#ffc762;font-size:14px}
+#sheet{position:fixed;left:0;right:0;bottom:0;max-width:480px;margin:0 auto;max-height:78dvh;overflow:auto;background:#232741;border-radius:16px 16px 0 0;padding:14px 12px calc(14px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px #000a;z-index:5}
+#sheet h3{margin:0 0 8px;font-size:17px}
+#sheet p{margin:0 0 10px;font-size:14px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-bottom:8px}
+.hero{background:#171929;border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:2px;font-size:12px}
+.hero b{font-size:16px}.hero small,.dim{opacity:.65}
+.opt{background:#171929;border-radius:10px;padding:8px 10px;margin-bottom:8px;display:flex;flex-direction:column;gap:2px;font-size:13px}
+.opt b{font-size:15px}.q{font-style:normal;font-weight:800;color:#ffc762;font-size:16px}.warn{color:#ff9f8a}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+.row button{flex:1 1 0;background:#333751;font-weight:700;padding:0 8px}
+#sheet .fuse{background:#ffc762;color:#171929}#sheet .absorb{background:#6a8be0;color:#fff}
+.ghost{background:transparent!important;border:1px solid #fff3d255!important;width:100%;margin-top:6px}
+#testbox{margin-top:14px;font-size:13px;opacity:.9}
+#testbox summary{cursor:pointer;padding:10px 0;min-height:44px}
+#tools p{margin:8px 0 4px}
+#tools [aria-pressed=true]{background:#ffc762;color:#171929}
+[data-phase=advance] :is(#fight,#hand,#preview,#cardbar),[data-phase=doors] :is(#fight,#hand,#preview,#cardbar),[data-phase=door] :is(#fight,#hand,#preview,#cardbar),[data-phase=defeat] :is(#fight,#hand,#preview,#cardbar){display:none}
 </style>
 </head>
 <body>
@@ -39,10 +61,13 @@ button:disabled{opacity:.45;cursor:default}
   <canvas aria-label="전장"></canvas>
   <p id="msg"></p>
   <section id="hand"></section>
+  <div id="cardbar"><p id="swaps"></p><button id="reroll" data-act="reroll">전체 재추첨</button></div>
   <p id="preview"></p>
-  <p id="swaps"></p>
+  <div id="result" hidden></div>
   <button id="fight" data-act="fight">전투</button>
   <div id="end"></div>
+  <details id="testbox"><summary>시험 도구</summary><div id="tools"></div></details>
+  <section id="sheet" hidden></section>
 </main>
 <script type="module">
   import { mount } from './src/battle/ui.js';
