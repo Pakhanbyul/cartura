@@ -1,6 +1,6 @@
 # task-4 카드팩과 직업 제작 전투 시제품
 
-[통합 기획서 3~11·20·24~28부](https://github.com/Pakhanbyul/cartura/blob/a9c6262785864453b496959c0a91e60c6b3b2833/docs/cartura.md) 기준이다. [기존 전투 작업본](https://github.com/Pakhanbyul/cartura/tree/a0564e91b21d715d10874a2696e5322d9e4997d6)의 전투와 애니메이션을 보존한다. 매 턴 3장 제시, 무료 교체, 골드 재추첨, 동일 카드 자동 소환은 새 흐름에서 제외한다. 외부 서비스·추가 패키지·배포는 제외한다.
+[통합 기획서 3~11·16~20·24~28부](https://github.com/Pakhanbyul/cartura/blob/3a97b7dacc786d1bd8615d2fec4761c020170200/docs/cartura.md) 기준이다. [기존 전투 작업본](https://github.com/Pakhanbyul/cartura/tree/a0564e91b21d715d10874a2696e5322d9e4997d6)의 전투와 애니메이션을 보존한다. 매 턴 3장 제시, 무료 교체, 골드 재추첨, 동일 카드 자동 소환은 새 흐름에서 제외한다. 외부 서비스·추가 패키지·배포는 제외한다.
 
 ## 한 전투 검증 기준
 
