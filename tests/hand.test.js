@@ -33,7 +33,7 @@ test('2장 → 1성, 교체로 3장 → 2성 한 번 더, 손패마다 각각 �
   const s = mk();
   s.gold = 999;
   B.deal(s);
-  s.hand = { cards: ['C', 'C', 'D'], swaps: 1, pair: false, triple: false, n: 99, changed: null };
+  s.hand = { cards: ['C', 'C', 'D'], swapped: false, pair: false, triple: false, n: 99, changed: null };
   const before = B.heroCount(s);
   // 직접 평가: 교체 결과를 C로 고정
   s.packRng = () => 0.5; // A23 B23 C23 → 0.5*100=50 → C
@@ -44,6 +44,26 @@ test('2장 → 1성, 교체로 3장 → 2성 한 번 더, 손패마다 각각 �
   assert.equal(got[1].star, 2);
   assert.ok(B.heroCount(s) >= before + 1);
   assert.equal(B.canSwap(s), false);
+});
+
+test('교체는 스테이지당 1회: 다시 돌려도 생기지 않고, 다음 스테이지에 다시 생긴다', () => {
+  const s = mk(2);
+  s.gold = 999;
+  B.deal(s);
+  s.hand.triple = false;
+  assert.equal(B.canSwap(s), true);
+  B.swapCard(s, 0);
+  assert.equal(B.canSwap(s), false);
+  B.deal(s);
+  s.hand.triple = false;
+  assert.equal(B.canSwap(s), false);
+  assert.equal(B.swapCard(s, 0), null);
+  s.allies.filter((u) => !u.flag).forEach((u) => { u.hp = 99999; u.maxHp = 99999; });
+  B.startBattle(s);
+  while (s.phase === 'battle') B.advance(s, 100);
+  while (s.phase !== 'doors') B.advance(s, 100);
+  B.chooseDoor(s, 0); B.nextStage(s);
+  assert.equal(s.swapsLeft, 1);
 });
 
 test('다시 돌리면 또 2장·3장 소환을 노릴 수 있다', () => {
@@ -72,7 +92,7 @@ test('자리가 없으면 소환된 영웅은 직업 카드로 보관함에', ()
   for (let c = 1; c <= 5; c++) if (!B.occupant(s, { c, r: 0 })) s.allies.push({ ...B.heroes(s)[0], id: 900 + c, home: { c, r: 0 }, card: c % 2 ? 'B' : 'D' });
   while (B.heroCount(s) > 5) s.allies.pop();
   B.deal(s);
-  s.hand = { cards: ['A', 'A', 'B'], swaps: 1, pair: false, triple: false, n: 99, changed: null };
+  s.hand = { cards: ['A', 'A', 'B'], swapped: false, pair: false, triple: false, n: 99, changed: null };
   s.packRng = () => 0.99; // E
   B.swapCard(s, 2);
   assert.equal(s.hand.pair, true);

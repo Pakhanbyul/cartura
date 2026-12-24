@@ -279,17 +279,18 @@ export async function mount(root, { seed } = {}) {
   }
 
   const JOB_ICON = { A: '🛡️', B: '✚', C: '🏹', D: '🗡️', E: '🔮' };
-  let handSeen = { n: 0, changed: null, swaps: 0 };
+  let handSeen = { n: 0, swapped: false };
   function handHtml(prep) {
     const h = s.hand;
     const cost = B.dealCost(s);
     const freeLeft = Math.max(0, HAND.freeDeals - s.deals);
+    const swapInfo = `<p class="swapInfo">교체 <b>${s.swapsLeft}/${HAND.swaps}</b> <span class="dim">(스테이지당 · 다음 스테이지에 다시 생김)</span></p>`;
     const dealBtn = `<button class="dealBtn" data-act="deal" ${B.canDeal(s) ? '' : 'disabled'}>${h ? '다시 ' : ''}돌리기 <b>${cost ? `${cost}G` : `무료 ${freeLeft}/${HAND.freeDeals}`}</b></button>`;
-    if (!h) return `<div class="hand empty"><p>손패 3장을 돌려 <b>같은 직업 2장이면 1성</b>, 교체해서 <b>3장이면 2성</b>을 한 번 더 소환합니다. 다시 돌리면 또 노릴 수 있습니다.<br><span class="dim">직업 5종 · 🔮 마법사는 희귀(8%)</span></p></div>${dealBtn}`;
+    if (!h) return `<div class="hand empty"><p>손패 3장을 돌려 <b>같은 직업 2장이면 1성</b>, <b>교체(스테이지당 1회)</b>로 3장이 되면 2성을 한 번 더 소환합니다. 다시 돌리면 또 노릴 수 있습니다.<br><span class="dim">직업 5종 · 🔮 마법사는 희귀(8%)</span></p></div>${swapInfo}${dealBtn}`;
     const best = B.handBest(h.cards);
     const fresh = h.n !== handSeen.n;
-    const swapped = !fresh && h.changed !== null && h.swaps !== handSeen.swaps ? h.changed : -1;
-    handSeen = { n: h.n, changed: h.changed, swaps: h.swaps };
+    const swapped = !fresh && h.swapped && !handSeen.swapped ? h.changed : -1;
+    handSeen = { n: h.n, swapped: h.swapped };
     const cards = h.cards.map((c, i) => {
       const hit = best.count >= 2 && c === best.card ? (best.count >= 3 ? ' m3' : ' m2') : '';
       const anim = fresh ? ' deal' : i === swapped ? ' flip' : '';
@@ -298,9 +299,9 @@ export async function mount(root, { seed } = {}) {
     }).join('');
     const rare = HEROES[best.card].rare && best.count >= 2 ? '<b class="boom">희귀!</b> ' : '';
     const msg = rare + (h.triple ? `<b class="boom">${HEROES[best.card].name} 3장! ★★ 소환!</b>`
-      : h.pair ? `${HEROES[best.card].name} 2장 → ★ 소환! ${h.swaps ? '<br><span class="dim">남은 한 장을 교체해 3장을 노려 보세요 (교체 1회)</span>' : ''}`
-      : h.swaps ? '같은 직업이 없습니다. 한 장을 교체해 보세요 (교체 1회)' : '꽝! 다시 돌려 보세요');
-    return `<div class="hand">${cards}</div><p class="handMsg${fresh || swapped >= 0 ? ' pop' : ''}">${msg}</p>${dealBtn}`;
+      : h.pair ? `${HEROES[best.card].name} 2장 → ★ 소환! ${s.swapsLeft ? '<br><span class="dim">남은 한 장을 교체하면 3장을 노릴 수 있습니다 (이번 스테이지 교체 1회뿐)</span>' : ''}`
+      : s.swapsLeft ? '꽝! 교체를 지금 쓸까요, 아껴 둘까요? (이번 스테이지 1회뿐)' : '꽝! 다시 돌려 보세요');
+    return `<div class="hand">${cards}</div>${swapInfo}<p class="handMsg${fresh || swapped >= 0 ? ' pop' : ''}">${msg}</p>${dealBtn}`;
   }
 
   function renderCards(prep) {

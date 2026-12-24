@@ -67,6 +67,7 @@ export function createBattle({ seed = 1, scenario = 'basic', test, gold } = {}) 
     autoSold: 0,
     hand: null, // 손패 소환: { cards, swaps, pair, triple, n }
     deals: 0, // 이번 스테이지 돌리기 횟수
+    swapsLeft: HAND.swaps, // 이번 스테이지 남은 교체 (스테이지당 1회)
     lastSummon: null, // 마지막 소환 목록 (연출용, seq)
     log: newLog(),
     nextId: 1,
@@ -474,11 +475,11 @@ export function equip(s, gearId, heroId) {
 
 // ── 손패 소환 ──
 // 돌리기: 손패 3장을 새로 뽑는다. 같은 직업 2장 → 그 직업 1성 소환, 3장 → 2성 소환 (손패마다 각각 한 번).
-// 교체: 손패 한 장을 다시 뽑는다 (돌리기마다 1회). 교체로 2장·3장이 되면 아직 받지 않은 소환을 준다.
+// 교체: 손패 한 장을 다시 뽑는다 (스테이지당 1회 — 아껴 써야 한다). 교체로 2장·3장이 되면 아직 받지 않은 소환을 준다.
 // 소환된 영웅은 격자 빈칸에 바로 선다. 자리가 없으면 직업 카드로 보관함에 들어간다.
 export const dealCost = (s) => (s.deals < HAND.freeDeals ? 0 : HAND.cost + HAND.step * (s.deals - HAND.freeDeals));
 export const canDeal = (s) => s.test.hand && free(s) && s.gold >= dealCost(s);
-export const canSwap = (s) => s.test.hand && free(s) && !!s.hand && s.hand.swaps > 0 && !s.hand.triple;
+export const canSwap = (s) => s.test.hand && free(s) && !!s.hand && s.swapsLeft > 0 && !s.hand.triple;
 
 const drawJob = (s) => weighted(s.packRng, HAND.jobs);
 
@@ -489,7 +490,7 @@ export function deal(s) {
   s.deals++;
   s.log.deals++;
   s.log.dealGold += cost;
-  s.hand = { cards: Array.from({ length: HAND.size }, () => drawJob(s)), swaps: HAND.swaps, pair: false, triple: false, n: s.log.deals, changed: null };
+  s.hand = { cards: Array.from({ length: HAND.size }, () => drawJob(s)), swapped: false, pair: false, triple: false, n: s.log.deals, changed: null };
   s.lastResult = { type: 'deal', cost };
   return evalHand(s);
 }
@@ -497,7 +498,8 @@ export function deal(s) {
 export function swapCard(s, i) {
   if (!canSwap(s) || !(i >= 0 && i < s.hand.cards.length)) return null;
   s.hand.cards[i] = drawJob(s);
-  s.hand.swaps--;
+  s.swapsLeft--;
+  s.hand.swapped = true;
   s.hand.changed = i;
   s.log.swaps++;
   return evalHand(s);
@@ -1054,6 +1056,7 @@ export function nextStage(s) {
   s.log.stageStartGold = s.gold;
   s.log.stageDeploys = 0;
   s.deals = 0;
+  s.swapsLeft = HAND.swaps;
   s.hand = null;
   for (const u of s.allies) {
     u.alive = true; u.hp = u.maxHp; u.diedAt = null; u.action = 'idle';
