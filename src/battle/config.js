@@ -29,6 +29,13 @@ export const PACKS = {
   premium: { name: '상위팩', base: 25, size: 3, advancedTrait: 0.5, gearGrades: [50, 35, 12, 3], test: true },
 };
 
+// ── 개선안 (2026-12-23 디렉터 1단계 플레이 피드백 반영, 시험 토글) [Claude] ──
+// 3장 맞추기: 같은 직업·같은 별 3개(보관 카드+배치 영웅) → 자동 승급, 같은 장비·등급 3장 → 한 등급 위
+// 3장 맞추기 모드의 팩 구성: 직업 카드가 직접 나온다
+export const MATCH = { need: 3, maxStar: 3, starMult: 0.8, kinds: { job: 35, gear: 30, weapon: 20, person: 15 } };
+export const FLAG = { name: '깃발', hp: 300 }; // 지휘자 대신 지키는 대상. 공격하지 않는다.
+export const PITY_PACKS = 2; // 사람·직업 카드가 이만큼 연속으로 안 나오면 다음 팩에 1장 보장
+
 // 무기 → 직업 [기획] 검·성물·활·단검 = 기사·사제·궁수·도적
 export const WEAPONS = {
   sword: { name: '검', card: 'A' },
@@ -118,6 +125,8 @@ export const WAVES = [
   { at: 11000, units: ['goblin', 'goblin'] },
 ];
 export const STAGE_HP_GROWTH = 0.15;
+// 개선안 모드의 적 성장: 체력 0.85배에서 스테이지마다 +45%, 공격 +12%, 스테이지마다 마지막 무리에 고블린 +1 [Claude]
+export const IMPROVED_GROWTH = { hpBase: 0.85, hp: 0.45, atk: 0.12, extraEvery: 1 };
 export const BATTLE_TYPE = '일반 전투';
 
 export const RETURN_MS = 900; // 승리 후 생존자가 진형으로 돌아가는 시간

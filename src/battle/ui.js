@@ -49,7 +49,10 @@ export async function mount(root, { seed } = {}) {
   cmdSheet.src = new URL('../../assets/heroes/commander/battle-v3/battle.png', import.meta.url).href;
   await cmdSheet.decode();
 
-  let s = B.createBattle({ seed: seed ?? (Date.now() % 2 ** 31) });
+  // 개선안(3장 맞추기·깃발·사람 보정·자동 판매·재료 주머니)을 기본으로 켠다. 시험 도구에서 끄면 이전 방식과 비교할 수 있다.
+  let s = B.createBattle({ seed: seed ?? (Date.now() % 2 ** 31), test: { ...B.IMPROVED } });
+  let shownMerge = 0; // 연출을 보여 준 마지막 승급 번호
+  let flash = new Map(); // 승급한 영웅 id → 반짝임 끝 시각
   let sel = []; // 탭으로 고른 카드
   let combo = null; // 카드 합성 창 { sac, inh }
   let note = ''; // 조작 결과 안내 (거부 사유 등)
@@ -81,7 +84,7 @@ export async function mount(root, { seed } = {}) {
     const { act, i, v } = btn.dataset;
     const id = Number(i);
     note = '';
-    if (act === 'buy') { B.buyPack(s, v); sel = []; }
+    if (act === 'buy') { const cards = B.buyPack(s, v); sel = []; if (cards) reveal(cards); }
     else if (act === 'sell') { B.sell(s, id); sel = []; }
     else if (act === 'deploy') { if (!markDeploy(B.deploy(s, id))) note = '전장이 가득 찼습니다. 카드는 보존됩니다.'; sel = []; }
     else if (act === 'equip') { B.equip(s, sel[0], id); sel = []; }
@@ -99,6 +102,7 @@ export async function mount(root, { seed } = {}) {
     else if (act === 'replace') B.resolveInherit(s, i === 'giveup' ? null : id);
     else if (act === 'scenario') newRun({ seed: Date.now() % 2 ** 31, scenario: v });
     else if (act === 'toggle') s.test[v] = !s.test[v];
+    else if (act === 'mode') { s.test[v] = !s.test[v]; newRun({ seed: s.seed, scenario: s.scenario }); }
     else if (act === 'outcome' || act === 'inherit') s.test[act] = v;
     else if (act === 'unlock') s.test.unlocked = s.test.unlocked.length ? [] : [...ADVANCED_TRAITS];
     renderPanel();
@@ -236,17 +240,20 @@ export async function mount(root, { seed } = {}) {
     const fight = $('#fight');
     const clear = B.cardsToClear(s);
     fight.disabled = !B.canStart(s) || !!combo;
-    fight.textContent = clear ? `카드 ${clear}장을 더 정리해 주세요` : '전투 시작';
+    fight.textContent = s.test.autoSell
+      ? (s.waiting.length ? `전투 시작 (대기 ${s.waiting.length}장 자동 판매 +${s.waiting.length * SELL_PRICE}G)` : '전투 시작')
+      : clear ? `카드 ${clear}장을 더 정리해 주세요` : '전투 시작';
+    showMerge();
 
     const pick = s.picks.length ? B.findUnit(s, s.picks[0]) : null;
     let msg = {
       prep: `${BATTLE_TYPE} · 적은 전투가 시작되면 오른쪽에서 몰려옵니다. 카드를 끌어 합성·배치하고, 영웅을 끌어 자리를 옮기세요.`,
-      battle: '자동전투 중 — 승패가 날 때까지 계속됩니다.',
+      battle: `자동전투 중 — 승패가 날 때까지 계속됩니다.${s.autoSold ? ` (대기 카드 ${s.autoSold}장 자동 판매 +${s.autoSold * SELL_PRICE}G)` : ''}`,
       return: `승리! +${VICTORY_GOLD} 골드 · 진형으로 돌아가는 중…`,
       advance: '문으로 전진 중…',
       doors: '다음 목적지를 고르세요.',
       door: `${s.chosenDoor?.label} 문을 선택했습니다. (상점·이벤트 내용은 3단계)`,
-      defeat: s.defeatReason === 'timeout' ? `전투 시간 ${BATTLE_LIMIT_MS / 1000}초 초과 — 시험용 패배입니다.` : '지휘자가 쓰러졌습니다. 패배!',
+      defeat: { timeout: `전투 시간 ${BATTLE_LIMIT_MS / 1000}초 초과 — 시험용 패배입니다.`, flag: '깃발이 부러졌습니다. 패배!', wipe: '영웅이 모두 쓰러졌습니다. 패배!' }[s.defeatReason] ?? '지휘자가 쓰러졌습니다. 패배!',
     }[p];
     if (p === 'prep' && pick) msg = `${pick.name} 선택 — 다른 유닛을 누르면 자리를 바꿉니다. 다시 누르면 해제.`;
     $('#msg').textContent = msg;
@@ -277,7 +284,23 @@ export async function mount(root, { seed } = {}) {
     const slots = s.storage.map((c) => cardBtn(c, false));
     while (slots.length < STORAGE_SIZE) slots.push('<div class="slot"></div>');
     $('#storage').innerHTML = slots.join('');
-    $('#storeHead').textContent = `보관함 ${s.storage.length}/${STORAGE_SIZE} · 영웅 ${B.heroCount(s)}/${CAPACITY} (+지휘자)`;
+    $('#storeHead').textContent = `보관함 ${s.storage.length}/${STORAGE_SIZE} · 영웅 ${B.heroCount(s)}/${CAPACITY} (+${s.test.flag ? '깃발' : '지휘자'})`;
+    // 3장 맞추기 진행도
+    $('#progress').innerHTML = B.matchProgress(s).map((m) =>
+      `<span class="chip${m.count === 2 ? ' hot' : ''}">${m.name} ${'★'.repeat(m.star)} <b>${m.count}/3</b></span>`).join('');
+    // 재료 주머니: 같은 종류는 한 칸에 겹쳐 보인다
+    const groups = new Map();
+    for (const c of s.materials) {
+      const key = B.cardLabel(c);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(c);
+    }
+    $('#bag').innerHTML = s.test.bag
+      ? `<p class="bagHead">재료 주머니 (칸 제한 없음 · 같은 무기 3개 → 직업 카드, 같은 장비 3개 → 등급 상승)</p><div class="bagRow">${[...groups].map(([label, list]) => {
+        const c = list[0];
+        return `<button class="mat k-${c.kind}${sel.includes(c.id) ? ' on' : ''}${list.some((x) => fresh.has(x.id)) ? ' new' : ''}" data-card="${c.id}" ${prep ? '' : 'disabled'}><b>${esc(label)}</b> <em>${list.length}/3</em><span>${esc(cardSub(c))}</span></button>`;
+      }).join('') || '<span class="dim">비어 있음</span>'}</div>`
+      : '';
     $('#waiting').innerHTML = s.waiting.length
       ? `<p>대기 ${s.waiting.length}장 — 보관함이 가득 찼습니다. 합성·배치·장착·판매로 칸을 비우면 자동으로 들어갑니다.</p><div class="grid">${s.waiting.map((c) => cardBtn(c, true)).join('')}</div>`
       : '';
@@ -382,6 +405,7 @@ export async function mount(root, { seed } = {}) {
     const prepSec = (rec.prepMs + (s.phase === 'prep' ? performance.now() - rec.prepFrom : 0)) / 1000;
     $('#tools').innerHTML = `
       <p>배치 (누르면 새 원정)</p><div class="row">${opt('scenario', s.scenario, Object.entries(SCENARIOS).map(([k, v]) => [k, v.name]))}</div>
+      <p>개선안 (누르면 같은 시드로 새 원정)</p><div class="row">${['match:3장 맞추기', 'bag:재료 주머니', 'flag:깃발', 'pity:사람 보정', 'autoSell:대기 자동 판매'].map((x) => { const [k, l] = x.split(':'); return `<button data-act="mode" data-v="${k}" aria-pressed="${!!s.test[k]}">${l}</button>`; }).join('')}</div>
       <p>기능</p><div class="row">${tog('synth', '영웅 합성')}${tog('premium', '상위팩 판매')}${tog('personGuarantee', '팩마다 사람 1장')}${tog('showEntry', '적 진입 위치 표시')}
         <button data-act="unlock" aria-pressed="${s.test.unlocked.length > 0}">고급 특성 해금</button></div>
       <p>합성 결과</p><div class="row">${opt('outcome', s.test.outcome, [['random', '추첨'], ['absorb', '흡수'], ['fuse', '융합'], ['mutant', '돌연변이']])}</div>
@@ -431,11 +455,16 @@ export async function mount(root, { seed } = {}) {
       drawShadow(X, u.y, 12);
       if (s.picks.includes(u.id) || s.synth?.inheritor === u.id || s.synth?.sacrifice === u.id) drawPick(X, u.y);
       const { action, t } = pose(u, walking);
-      if (u.commander) drawCommander(action, t, X, u.y, u.left);
+      if (u.flag) drawFlag(X, u.y);
+      else if (u.commander) drawCommander(action, t, X, u.y, u.left);
       else drawHero(ctx, sheet, u.hero, action, t, X, u.y, 1, u.left);
       ctx.globalAlpha = 1;
       if (!walking) drawHp(u, X, u.y - (u.commander ? 50 : 42));
-      if (u.commander) label(X, u.y - 54, '지휘자', '#ffc762');
+      if (u.flag) label(X, u.y - 54, '깃발', '#ffc762');
+      else if (u.commander) label(X, u.y - 54, '지휘자', '#ffc762');
+      if (u.star > 1) label(X, u.y - (u.kind !== 'normal' ? 54 : 46), '★'.repeat(u.star), '#ffe08a');
+      const fl = flash.get(u.id);
+      if (fl && performance.now() < fl) drawBurst(X, u.y - 18, 1 - (fl - performance.now()) / 900);
       else if (u.kind !== 'normal') label(X, u.y - 46, u.name, u.color);
     }
   }
@@ -466,6 +495,65 @@ export async function mount(root, { seed } = {}) {
     ctx.drawImage(cmdSheet, (frame % 8) * CMD.w, row * CMD.h, CMD.w, CMD.h, -CMD.fx, -CMD.fy, CMD.w, CMD.h);
     ctx.restore();
   }
+
+  function drawFlag(x, y) {
+    const wave = Math.sin(performance.now() / 180);
+    ctx.fillStyle = '#5a4630'; ctx.fillRect(x - 1, y - 44, 3, 44);
+    ctx.fillStyle = '#ffc762'; ctx.beginPath(); ctx.arc(x + 0.5, y - 45, 2.5, 0, 7); ctx.fill();
+    ctx.fillStyle = '#d94f4f';
+    ctx.beginPath();
+    ctx.moveTo(x + 2, y - 42);
+    ctx.quadraticCurveTo(x + 10, y - 44 + wave * 2, x + 20, y - 40 + wave);
+    ctx.lineTo(x + 20, y - 28 + wave);
+    ctx.quadraticCurveTo(x + 10, y - 31 + wave * 2, x + 2, y - 29);
+    ctx.fill();
+    ctx.fillStyle = '#ffe08a'; ctx.font = 'bold 8px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('◆', x + 11, y - 32 + wave);
+  }
+
+  function drawBurst(x, y, t) {
+    ctx.save();
+    ctx.globalAlpha = 1 - t;
+    ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 8 + t * 26, 0, 7); ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + t;
+      ctx.fillStyle = i % 2 ? '#ffc762' : '#fff3b0';
+      ctx.fillRect(x + Math.cos(a) * (10 + t * 30), y + Math.sin(a) * (10 + t * 30), 3, 3);
+    }
+    ctx.restore();
+  }
+
+  // ── 팩 개봉·승급 연출 ──
+  let revealTimer = null;
+  function reveal(cards) {
+    const el = $('#reveal');
+    el.innerHTML = `<div class="rcards">${cards.map((c, i) => `<div class="rcard k-${c.kind}" style="--i:${i}"><small>${kindName[c.kind]}</small><b>${esc(c.label)}</b><span>${esc(cardSub(c))}</span></div>`).join('')}</div><div class="banner" id="rbanner"></div><p class="dim">탭하면 닫기</p>`;
+    el.hidden = false;
+    el.dataset.until = String(performance.now() + 1500);
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => { el.hidden = true; }, 2600);
+  }
+  function showMerge() {
+    const m = s.lastMerge;
+    if (!m || m.seq === shownMerge) return;
+    shownMerge = m.seq;
+    for (const x of m.list) if (x.unitId) flash.set(x.unitId, performance.now() + 900);
+    const text = m.list.map((x) => (x.type === 'job' ? `${x.name} ${'★'.repeat(x.star)} 승급!` : x.type === 'weapon' ? `${x.name}!` : `${x.name}로 강화!`)).join('<br>');
+    const el = $('#reveal');
+    if (el.hidden) {
+      el.innerHTML = `<div class="banner big">${text}</div>`;
+      el.hidden = false;
+      clearTimeout(revealTimer);
+      revealTimer = setTimeout(() => { el.hidden = true; }, 1600);
+    } else {
+      // 개봉 카드가 다 뒤집힌 뒤에 터뜨린다
+      setTimeout(() => { const b = $('#rbanner'); if (b) { b.innerHTML = text; b.classList.add('big'); } }, 900);
+      clearTimeout(revealTimer);
+      revealTimer = setTimeout(() => { el.hidden = true; }, 3000);
+    }
+  }
+  $('#reveal').addEventListener('pointerup', () => { $('#reveal').hidden = true; clearTimeout(revealTimer); });
 
   function drawGrid() {
     const p = drag.cx !== undefined ? toCanvas(drag.cx, drag.cy) : null;

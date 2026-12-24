@@ -12,16 +12,20 @@ import {
   START_GOLD, VICTORY_GOLD, STORAGE_SIZE, SELL_PRICE, PRICE_STEP, CARD_KINDS, PACKS,
   WEAPONS, TRAITS, BASE_TRAITS, ADVANCED_TRAITS, GRADES, GRADE_MULT, GEARS, HEROES, COMMANDER,
   SKILLS, SKILL_MAX_LEVEL, COMMON_SLOTS, INHERIT_CHANCE, ABSORB_GAIN, SYNTH_ODDS, FUSIONS,
-  ATTACK_IMPACT_MS, ENEMY_TYPES, LANES, WAVES, STAGE_HP_GROWTH, RETURN_MS, ADVANCE_MS, DOORS, SCENARIOS,
+  MATCH, FLAG, PITY_PACKS, IMPROVED_GROWTH, ATTACK_IMPACT_MS, ENEMY_TYPES, LANES, WAVES, STAGE_HP_GROWTH, RETURN_MS, ADVANCE_MS, DOORS, SCENARIOS,
 } from './config.js';
 
 // test: 시험 도구 (정식 화면에는 없다)
 //   premium 상위팩 판매, synth 영웅 합성 사용, outcome 합성 결과 강제('random'|'absorb'|'fuse'|'mutant'),
 //   inherit 흡수 계승('random'|'on'|'off'), unlocked 해금된 고급 특성, personGuarantee 팩마다 사람 1장 보장,
 //   showEntry 준비 중 적 진입 위치 표시
+//   개선안: match 3장 맞추기, flag 지휘자 대신 깃발, pity 사람·직업 보정, autoSell 대기 카드 자동 판매(전투 잠금 없음)
 export const DEFAULT_TEST = {
   premium: false, synth: true, outcome: 'random', inherit: 'random', unlocked: [], personGuarantee: false, showEntry: false,
+  match: false, flag: false, pity: false, autoSell: false, bag: false,
 };
+//   bag 재료 주머니: 무기·장비는 보관함 칸을 차지하지 않고 종류별로 겹쳐 모인다
+export const IMPROVED = { match: true, flag: true, pity: true, autoSell: true, bag: true };
 
 export function createBattle({ seed = 1, scenario = 'basic', test, gold } = {}) {
   const sc = SCENARIOS[scenario] ? scenario : 'basic';
@@ -41,6 +45,7 @@ export function createBattle({ seed = 1, scenario = 'basic', test, gold } = {}) 
     rewarded: false,
     storage: [],
     waiting: [], // 보관함 밖 대기 카드 (= 미배치 카드)
+    materials: [], // 재료 주머니 (개선안 bag): 무기·장비, 칸 제한 없음
     allies: [], // 지휘자 + 영웅
     enemies: [],
     spawns: [], // 아직 진입하지 않은 적 (준비 중에는 보이지 않는다)
@@ -56,6 +61,8 @@ export function createBattle({ seed = 1, scenario = 'basic', test, gold } = {}) 
     defeatReason: null,
     lastResult: null,
     lastPack: null,
+    lastMerge: null, // 마지막 자동 승급 목록 (연출용, seq로 새 승급 구분)
+    autoSold: 0,
     log: newLog(),
     nextId: 1,
   };
@@ -67,6 +74,7 @@ export function createBattle({ seed = 1, scenario = 'basic', test, gold } = {}) 
   }
   for (const c of def.storage) receive(s, { id: s.nextId++, ...c });
   buildWaves(s);
+  checkMerge(s);
   return s;
 }
 
@@ -74,7 +82,7 @@ function newLog() {
   return {
     packs: 0, packGold: 0, cardsGot: 0, personCards: 0, packsNoPerson: 0, noPersonStreak: 0, maxNoPersonStreak: 0,
     firstCraftPack: null, crafted: 0, deployed: 0, moved: 0, swapped: 0, equipped: 0,
-    sold: 0, sellGold: 0, cantAfford: 0, synth: [], battles: [], stageStartGold: 0, stageDeploys: 0,
+    sold: 0, sellGold: 0, cantAfford: 0, merges: 0, autoSold: 0, dryStreak: 0, pity: 0, synth: [], battles: [], stageStartGold: 0, stageDeploys: 0,
   };
 }
 
@@ -144,6 +152,15 @@ function place(u, cell) {
 }
 
 function addCommander(s) {
+  if (s.test.flag) {
+    const f = makeUnit(s, 'ally', { hp: FLAG.hp, atk: 0, intervalMs: 1e9, role: 'flag', range: 0, speed: 0 }, {
+      commander: true, flag: true, hero: 'flag', name: FLAG.name, trait: null, gear: null,
+      kind: 'flag', slots: 0, skills: [], unique: '부러지면 패배',
+    });
+    place(f, COMMANDER_CELL);
+    s.allies.push(f);
+    return f;
+  }
   const u = makeUnit(s, 'ally', COMMANDER, {
     commander: true, hero: 'commander', name: COMMANDER.name, trait: null, gear: null,
     kind: 'commander', slots: 0, skills: [], unique: '고유 능력 (1단계 비활성)',
@@ -163,10 +180,14 @@ function refresh(u) {
   u.hp = Math.max(1, Math.round(u.maxHp * ratio));
 }
 
-function addHero(s, card, trait, gear, cell) {
+const starMul = (star) => 1 + MATCH.starMult * (star - 1);
+
+function addHero(s, card, trait, gear, cell, star = 1) {
   const h = HEROES[card];
-  const u = makeUnit(s, 'ally', h, {
-    card, hero: h.hero, name: h.name, unique: h.unique, pool: h.pool, trait, gear: gear ?? null,
+  const m = starMul(star);
+  const base = { ...h, hp: Math.round(h.hp * m), atk: Math.round(h.atk * m), heal: h.heal ? Math.round(h.heal * m) : 0 };
+  const u = makeUnit(s, 'ally', base, {
+    card, star, hero: h.hero, name: h.name, unique: h.unique, pool: h.pool, trait, gear: gear ?? null,
     kind: 'normal', slots: COMMON_SLOTS.normal,
     skills: [{ id: pick(s.rng, h.pool), level: 1 }], // 일반 영웅 1/2
   });
@@ -206,13 +227,13 @@ export function cardLabel(c) {
   if (c.kind === 'person') return `${TRAITS[c.trait].name}한 사람`;
   if (c.kind === 'weapon') return WEAPONS[c.weapon].name;
   if (c.kind === 'gear') return gearLabel(c);
-  return `${TRAITS[c.trait].name}한 ${HEROES[c.card].name} 카드`;
+  return `${TRAITS[c.trait].name}한 ${HEROES[c.card].name} 카드${(c.star ?? 1) > 1 ? ` ★${c.star}` : ''}`;
 }
 
-export const findCard = (s, id) => s.storage.find((c) => c.id === id) ?? s.waiting.find((c) => c.id === id) ?? null;
+export const findCard = (s, id) => s.storage.find((c) => c.id === id) ?? s.waiting.find((c) => c.id === id) ?? s.materials.find((c) => c.id === id) ?? null;
 
 function removeCard(s, id) {
-  for (const list of [s.storage, s.waiting]) {
+  for (const list of [s.storage, s.waiting, s.materials]) {
     const i = list.findIndex((c) => c.id === id);
     if (i >= 0) return list.splice(i, 1)[0];
   }
@@ -226,7 +247,8 @@ function fillStorage(s) {
 
 // 새 카드 또는 돌려받은 장비: 빈칸에 넣고 넘치면 대기
 function receive(s, card) {
-  if (s.storage.length < STORAGE_SIZE) s.storage.push(card);
+  if (s.test.bag && (card.kind === 'weapon' || card.kind === 'gear')) s.materials.push(card);
+  else if (s.storage.length < STORAGE_SIZE) s.storage.push(card);
   else s.waiting.push(card);
   return card;
 }
@@ -244,7 +266,7 @@ export const price = (s, type = 'normal') => PACKS[type].base + PRICE_STEP * s.b
 export function canBuy(s, type = 'normal') {
   const p = PACKS[type];
   if (!p || (p.test && !s.test.premium)) return false;
-  return free(s) && s.waiting.length === 0 && s.gold >= price(s, type);
+  return free(s) && (s.test.autoSell || s.waiting.length === 0) && s.gold >= price(s, type);
 }
 
 function drawPerson(s, pack, r) {
@@ -256,8 +278,12 @@ function drawPerson(s, pack, r) {
 
 function drawPackCard(s, pack) {
   const r = s.packRng;
-  const kind = weighted(r, CARD_KINDS);
+  const kind = weighted(r, s.test.match ? MATCH.kinds : CARD_KINDS);
   const id = s.nextId++;
+  if (kind === 'job') {
+    const weapon = pick(r, Object.keys(WEAPONS));
+    return { id, kind, card: WEAPONS[weapon].card, trait: drawPerson(s, pack, r), gear: null, star: 1 };
+  }
   if (kind === 'person') return { id, kind, trait: drawPerson(s, pack, r), gear: null };
   if (kind === 'weapon') return { id, kind, weapon: pick(r, Object.keys(WEAPONS)) };
   const gear = pick(r, Object.keys(GEARS));
@@ -272,10 +298,17 @@ export function buyPack(s, type = 'normal') {
   s.gold -= cost;
   s.bought[type]++;
   const cards = Array.from({ length: pack.size }, () => drawPackCard(s, pack));
-  if (s.test.personGuarantee && !cards.some((c) => c.kind === 'person')) {
+  const source = (c) => c.kind === 'person' || c.kind === 'job';
+  const pity = s.test.pity && s.log.dryStreak >= PITY_PACKS;
+  if ((s.test.personGuarantee || pity) && !cards.some(source)) {
     const last = cards.at(-1);
-    cards[cards.length - 1] = { id: last.id, kind: 'person', trait: drawPerson(s, pack, s.packRng), gear: null };
+    const trait = drawPerson(s, pack, s.packRng);
+    cards[cards.length - 1] = s.test.match
+      ? { id: last.id, kind: 'job', card: WEAPONS[pick(s.packRng, Object.keys(WEAPONS))].card, trait, gear: null, star: 1 }
+      : { id: last.id, kind: 'person', trait, gear: null };
+    if (pity) s.log.pity++;
   }
+  s.log.dryStreak = cards.some(source) ? 0 : s.log.dryStreak + 1;
   for (const c of cards) receive(s, c);
   const persons = cards.filter((c) => c.kind === 'person').length;
   const L = s.log;
@@ -284,7 +317,9 @@ export function buyPack(s, type = 'normal') {
   else { L.packsNoPerson++; L.noPersonStreak++; L.maxNoPersonStreak = Math.max(L.maxNoPersonStreak, L.noPersonStreak); }
   s.lastPack = cards.map((c) => c.id);
   s.lastResult = { type: 'pack', pack: pack.name, cost, cards: cards.map(cardLabel) };
-  return cards;
+  const opened = cards.map((c) => ({ ...c, label: cardLabel(c) })); // 승급으로 사라져도 개봉 연출에 쓸 사본
+  checkMerge(s);
+  return opened;
 }
 
 export function sell(s, cardId) {
@@ -335,11 +370,12 @@ export function combine(s, sacrificeId, inheritorId) {
   if (pv.type === 'craft') {
     removeCard(s, pv.personId);
     removeCard(s, pv.weaponId);
-    const job = receive(s, { id: s.nextId++, kind: 'job', card: pv.card, trait: pv.trait, gear: pv.gear });
+    const job = receive(s, { id: s.nextId++, kind: 'job', card: pv.card, trait: pv.trait, gear: pv.gear, star: 1 });
     fillStorage(s);
     s.log.crafted++;
     if (s.log.firstCraftPack === null) s.log.firstCraftPack = s.log.packs;
     s.lastResult = { type: 'craft', card: cardLabel(job), note: pv.note };
+    checkMerge(s);
     return job;
   }
   const holder = findCard(s, pv.holderId);
@@ -350,6 +386,7 @@ export function combine(s, sacrificeId, inheritorId) {
   fillStorage(s);
   s.log.equipped++;
   s.lastResult = { type: 'holdGear', card: cardLabel(holder), gear: gearLabel(holder.gear), returned: old ? gearLabel(old) : null };
+  checkMerge(s);
   return holder;
 }
 
@@ -371,11 +408,12 @@ export function deploy(s, jobId, cell) {
   const target = cell ?? firstEmpty(s);
   if (!inGrid(target) || occupant(s, target)) return null;
   removeCard(s, jobId);
-  const u = addHero(s, c.card, c.trait, c.gear, target);
+  const u = addHero(s, c.card, c.trait, c.gear, target, c.star ?? 1);
   fillStorage(s);
   s.log.deployed++;
   s.log.stageDeploys++;
   s.lastResult = { type: 'deploy', name: u.name, trait: u.trait };
+  checkMerge(s);
   return u;
 }
 
@@ -424,7 +462,88 @@ export function equip(s, gearId, heroId) {
   fillStorage(s);
   s.log.equipped++;
   s.lastResult = { type: 'equip', name: u.name, gear: gearLabel(u.gear), returned: old ? gearLabel(old) : null };
+  checkMerge(s);
   return true;
+}
+
+// ── 3장 맞추기 (개선안) ──
+// 같은 직업·같은 별의 보관 카드와 배치 영웅이 3개 모이면 자동으로 하나가 되어 별이 오른다.
+// 배치 영웅이 있으면 그 영웅(첫 영웅)이 남아 자리·특성·장비를 유지하고, 나머지의 장비는 보관함으로 돌아간다.
+// 같은 장비·같은 등급 3장은 한 등급 위 장비 1장이 된다 (전설은 제외).
+const allCards = (s) => [...s.storage, ...s.waiting, ...s.materials];
+
+// 직업별 진행도: [{ card, name, star, count }]
+export function matchProgress(s) {
+  if (!s.test.match) return [];
+  const out = [];
+  for (const card of Object.keys(HEROES)) {
+    for (let star = 1; star < MATCH.maxStar; star++) {
+      const n = heroes(s).filter((u) => u.kind === 'normal' && u.card === card && u.star === star).length
+        + allCards(s).filter((c) => c.kind === 'job' && c.card === card && (c.star ?? 1) === star).length;
+      if (n) out.push({ card, name: HEROES[card].name, star, count: n });
+    }
+  }
+  return out;
+}
+
+function starUp(u) {
+  const k = starMul(u.star + 1) / starMul(u.star);
+  u.baseHp = Math.round(u.baseHp * k);
+  u.atk = Math.round(u.atk * k);
+  if (u.heal) u.heal = Math.round(u.heal * k);
+  u.star++;
+  refresh(u);
+  u.hp = u.maxHp;
+}
+
+function checkMerge(s) {
+  if (!s.test.match || s.phase !== 'prep') return;
+  const merged = [];
+  let again = true;
+  while (again) {
+    again = false;
+    for (const card of Object.keys(HEROES)) {
+      for (let star = 1; star < MATCH.maxStar; star++) {
+        const hs = heroes(s).filter((u) => u.kind === 'normal' && u.card === card && u.star === star);
+        const cs = allCards(s).filter((c) => c.kind === 'job' && c.card === card && (c.star ?? 1) === star);
+        if (hs.length + cs.length < MATCH.need) continue;
+        const [base, ...rest] = [...hs, ...cs].slice(0, MATCH.need);
+        for (const p of rest) {
+          if (p.side) consume(s, p);
+          else { const c = removeCard(s, p.id); if (c.gear) receive(s, gearCard(s, c.gear)); }
+        }
+        if (base.side) starUp(base);
+        else base.star = star + 1;
+        merged.push({ type: 'job', name: HEROES[card].name, star: star + 1, trait: base.trait, unitId: base.side ? base.id : null, cardId: base.side ? null : base.id });
+        again = true;
+      }
+    }
+    // 같은 무기 3개 → 그 무기의 직업 카드 (기본 특성 무작위)
+    for (const weapon of Object.keys(WEAPONS)) {
+      const cs = allCards(s).filter((c) => c.kind === 'weapon' && c.weapon === weapon);
+      if (cs.length < MATCH.need) continue;
+      cs.slice(0, MATCH.need).forEach((c) => removeCard(s, c.id));
+      const job = receive(s, { id: s.nextId++, kind: 'job', card: WEAPONS[weapon].card, trait: pick(s.rng, BASE_TRAITS), gear: null, star: 1 });
+      merged.push({ type: 'weapon', name: `${WEAPONS[weapon].name} 3개 → ${cardLabel(job)}`, cardId: job.id });
+      again = true;
+    }
+    for (const gear of Object.keys(GEARS)) {
+      for (let grade = 0; grade < GRADES.length - 1; grade++) {
+        const cs = allCards(s).filter((c) => c.kind === 'gear' && c.gear === gear && c.grade === grade);
+        if (cs.length < MATCH.need) continue;
+        cs.slice(1, MATCH.need).forEach((c) => removeCard(s, c.id));
+        cs[0].grade++;
+        merged.push({ type: 'gear', name: gearLabel(cs[0]), cardId: cs[0].id });
+        again = true;
+      }
+    }
+  }
+  fillStorage(s);
+  s.picks = s.picks.filter((id) => s.allies.some((u) => u.id === id));
+  if (merged.length) {
+    s.lastMerge = { list: merged, seq: (s.lastMerge?.seq ?? 0) + 1 };
+    s.log.merges += merged.length;
+  }
 }
 
 // ── 영웅 합성: 흡수·융합·돌연변이 중 한 번 추첨 ──
@@ -531,6 +650,7 @@ export function confirmSynth(s) {
   s.synth = null;
   if (outcome === 'absorb') absorb(s, inh, sac);
   else fuse(s, inh, sac, outcome === 'mutant');
+  checkMerge(s);
   return true;
 }
 
@@ -602,15 +722,19 @@ export function resolveInherit(s, replaceIndex) {
 function buildWaves(s) {
   const r = createRng(((s.seed * 31) ^ (s.stage * 7919)) >>> 0);
   const laneKeys = Object.keys(LANES);
-  const hpMul = 1 + STAGE_HP_GROWTH * (s.stage - 1);
+  const G = IMPROVED_GROWTH;
+  const hpMul = s.test.match ? G.hpBase + G.hp * (s.stage - 1) : 1 + STAGE_HP_GROWTH * (s.stage - 1);
+  const atkMul = s.test.match ? 1 + G.atk * (s.stage - 1) : 1;
+  const extra = s.test.match ? Math.floor((s.stage - 1) / G.extraEvery) : 0;
   s.spawns = [];
   s.waveInfo = [];
   WAVES.forEach((wave, wi) => {
     const lane = pick(r, laneKeys);
     s.waveInfo.push({ at: wave.at, lane });
-    wave.units.forEach((type, i) => {
+    const units = wi === WAVES.length - 1 ? [...wave.units, ...Array(extra).fill('goblin')] : wave.units;
+    units.forEach((type, i) => {
       const [y0, y1] = LANES[lane].y;
-      s.spawns.push({ at: wave.at + i * 350, type, wave: wi, x: W + 16 + (i % 2) * 10, y: Math.round(y0 + r() * (y1 - y0)), hpMul });
+      s.spawns.push({ at: wave.at + i * 350, type, wave: wi, x: W + 16 + (i % 2) * 10, y: Math.round(y0 + r() * (y1 - y0)), hpMul, atkMul });
     });
   });
   s.spawns.sort((a, b) => a.at - b.at);
@@ -619,7 +743,7 @@ function buildWaves(s) {
 function spawnEnemy(s, sp) {
   const e = ENEMY_TYPES[sp.type];
   const hp = Math.round(e.hp * sp.hpMul);
-  const u = makeUnit(s, 'enemy', { ...e, hp }, { type: sp.type, name: e.name, skills: [], trait: null, gear: null, wave: sp.wave });
+  const u = makeUnit(s, 'enemy', { ...e, hp, atk: Math.round(e.atk * (sp.atkMul ?? 1)) }, { type: sp.type, name: e.name, skills: [], trait: null, gear: null, wave: sp.wave });
   u.x = sp.x; u.y = sp.y; u.left = true;
   u.nextActionAt = s.clock + 400;
   s.enemies.push(u);
@@ -627,12 +751,20 @@ function spawnEnemy(s, sp) {
 
 // ── 전투 ──
 export function canStart(s) {
-  return free(s) && cardsToClear(s) === 0;
+  return free(s) && (s.test.autoSell || cardsToClear(s) === 0);
 }
 
 export function startBattle(s) {
   if (!canStart(s)) return false;
   if (s.gold < price(s, 'normal')) s.log.cantAfford++;
+  // 개선안: 대기 카드는 전투 시작 때 1G씩 자동 판매 (전투 잠금 대신)
+  s.autoSold = s.test.autoSell ? s.waiting.length : 0;
+  if (s.autoSold) {
+    s.gold += s.autoSold * SELL_PRICE;
+    s.log.autoSold += s.autoSold;
+    s.log.sellGold += s.autoSold * SELL_PRICE;
+    s.waiting = [];
+  }
   s.picks = [];
   s.lastResult = null;
   s.lastPack = null;
@@ -694,7 +826,7 @@ function chooseTarget(s, u) {
   const foes = living(u.side === 'ally' ? s.enemies : s.allies);
   if (u.role === 'healer' || u.role === 'paladin') {
     const limit = u.role === 'healer' ? 1 : 0.6;
-    const hurt = living(s.allies).filter((a) => a.hp < a.maxHp * limit).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+    const hurt = living(s.allies).filter((a) => !a.flag && a.hp < a.maxHp * limit).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
     if (hurt) return { target: hurt, kind: 'heal' };
   }
   if (!foes.length) return null;
@@ -703,6 +835,7 @@ function chooseTarget(s, u) {
 }
 
 function act(s, u) {
+  if (u.flag) return; // 깃발은 움직이거나 공격하지 않는다
   if (u.action === 'attack' && s.clock - u.actionStartMs < windup(u)) return; // 공격 동작 중에는 멈춘다
   const t = chooseTarget(s, u);
   u.moving = false;
@@ -780,7 +913,9 @@ function resolveImpact(s, p) {
 
 function checkEnd(s) {
   if (s.phase !== 'battle') return true;
-  if (!commander(s).alive) return defeat(s, 'commander');
+  if (!commander(s).alive) return defeat(s, s.test.flag ? 'flag' : 'commander');
+  // 깃발은 싸우지 못하므로 영웅이 모두 쓰러지면 바로 패배한다
+  if (s.test.flag && !living(heroes(s)).length) return defeat(s, 'wipe');
   if (!s.spawns.length && !living(s.enemies).length) return victory(s);
   if (s.clock >= BATTLE_LIMIT_MS) return defeat(s, 'timeout');
   return false;
