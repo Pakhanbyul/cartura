@@ -13,7 +13,7 @@ header{display:flex;align-items:center;gap:10px;padding:10px 2px 8px}
 header h1{font-size:17px;margin:0;font-weight:700;letter-spacing:.02em}
 header .stat{margin-left:auto;display:flex;gap:10px;font-size:14px}
 header .stat span{white-space:nowrap}
-canvas{display:block;width:100%;aspect-ratio:360/200;image-rendering:pixelated;border-radius:12px;background:#1d2230}
+canvas{display:block;width:100%;aspect-ratio:360/220;image-rendering:pixelated;border-radius:12px;background:#1d2230}
 #fence{height:6px;border-radius:3px;background:#2a2f3a;margin:8px 2px 0;overflow:hidden}
 #fence i{display:block;height:100%;background:#b89a6a;transition:width .3s}
 #fenceLabel{font-size:12px;opacity:.6;margin:2px 2px 0}
@@ -57,7 +57,7 @@ button:disabled{opacity:.35;cursor:default}
 <body>
 <div id="app">
   <header><h1 id="day"></h1><div class="stat"><span id="food"></span><span id="seeds"></span></div></header>
-  <canvas id="scene" width="360" height="200"></canvas>
+  <canvas id="scene" width="360" height="220"></canvas>
   <div id="fence"><i></i></div><div id="fenceLabel"></div>
   <div id="team"></div>
   <div id="panel"></div>
