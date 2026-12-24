@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>숲가의 라쿤 · 2차 시제품</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:#121419;color:#ece4d0;font:15px/1.45 system-ui,sans-serif}
+#app{max-width:1280px;margin:0 auto;padding:12px}
+canvas{display:block;width:min(100%,calc(62vh*16/9));margin:0 auto;aspect-ratio:16/9;image-rendering:pixelated;border-radius:10px;background:#1d2230}
+#top{display:flex;align-items:center;gap:16px;padding:8px 2px;flex-wrap:wrap}
+#top h1{font-size:18px;margin:0}
+#clock{font-size:15px;opacity:.85}
+#stam{display:flex;align-items:center;gap:8px;min-width:220px}
+#stam .bar{flex:1;height:10px;background:#2a2f3a;border-radius:5px;overflow:hidden}
+#stam .bar i{display:block;height:100%;background:#d8b060;transition:width .3s}
+#inv{display:flex;gap:10px;flex-wrap:wrap;margin-left:auto;font-size:15px}
+#inv span{background:#1f2430;border-radius:8px;padding:3px 8px;white-space:nowrap}
+#inv .dish{background:#2e2a20}
+#cols{display:grid;grid-template-columns:1fr 300px;gap:12px;margin-top:6px}
+@media (max-width:820px){#cols{grid-template-columns:1fr}}
+.card{background:#1a1e27;border-radius:10px;padding:10px 12px}
+.card h3{margin:0 0 8px;font-size:14px;opacity:.75;font-weight:600}
+button,select{font:inherit;color:inherit;border:0;border-radius:9px;cursor:pointer}
+button:disabled{opacity:.35;cursor:default}
+.jobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px}
+.job{background:#273041;padding:8px 6px;min-height:74px;display:flex;flex-direction:column;align-items:center;gap:1px}
+.job .ic{font-size:22px;line-height:1.1}.job b{font-size:14px}.job small{font-size:11px;opacity:.65}
+.job:not(:disabled):hover{background:#334058}
+.dishes{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.dishbtn{background:#2e2a20;padding:6px 10px;text-align:left}
+.dishbtn small{display:block;font-size:11px;opacity:.7}
+.main{background:#c9a96a;color:#1b1a17;font-weight:700;padding:12px 18px;font-size:16px;margin-top:10px}
+.quiet{background:transparent;border:1px solid #3a4152;padding:8px 14px;margin-top:10px;opacity:.85}
+.log{margin-top:10px;font-size:13px;opacity:.7}
+.log p{margin:2px 0}
+.mem{padding:6px 0;border-bottom:1px solid #262b36}
+.mem:last-child{border:0}
+.mem .n{font-weight:700}.mem .k{opacity:.6;font-size:12px;margin-left:4px}
+.mem .s{font-size:12px;opacity:.85}
+.mem .bar{height:4px;background:#2c3240;border-radius:2px;margin-top:4px;overflow:hidden}
+.mem .bar i{display:block;height:100%;background:#8fbf7a}
+.mem.risk .n{color:#f0a0a0}
+.wild{border:1px dashed #4a5266;border-radius:9px;padding:8px;margin-top:8px;font-size:13px}
+.wild b{font-size:14px}
+.feed{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.fd{background:#1f2430;border-radius:9px;padding:8px 10px}
+.fd .n{font-weight:700}
+.fd select{width:100%;margin-top:6px;background:#2a3040;padding:7px}
+.fd small{display:block;font-size:12px;opacity:.75;margin-top:4px}
+.fd .warn{color:#e07a6a;opacity:1}
+.fd.w{border:1px dashed #4a5266}
+.warnbox{color:#e07a6a;margin-top:8px}
+.summary p{margin:4px 0}
+.dim{opacity:.6}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="top"><h1 id="day"></h1><span id="clock"></span><div id="stam"><span>기력</span><div class="bar"><i></i></div><span id="stamN"></span></div><div id="inv"></div></div>
+  <canvas id="scene" width="640" height="360"></canvas>
+  <div id="cols">
+    <div class="card" id="panel"></div>
+    <div class="card"><h3>식구</h3><div id="team"></div><div id="wilds"></div></div>
+  </div>
+</div>
+<script type="module" src="./src/home/ui.js"></script>
+</body>
+</html>
