@@ -63,6 +63,26 @@ button:disabled{opacity:.45;cursor:default}
 .banner{min-height:1em;text-align:center;font-weight:900;color:#ffc762;font-size:18px;text-shadow:0 0 12px #ff9f2a}
 .banner.big{font-size:26px;animation:pop .6s both}
 @keyframes pop{0%{transform:scale(.2)}60%{transform:scale(1.3)}100%{transform:scale(1)}}
+.hand{display:flex;gap:8px;justify-content:center;margin:2px 0 6px;perspective:600px}
+.hand.empty p{margin:4px 0;font-size:14px;text-align:center;line-height:1.5}
+.hcard{flex:1;max-width:110px;min-height:118px;border-radius:14px;border:3px solid transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#231f34;padding:6px}
+.hcard .ic{font-size:34px;line-height:1}.hcard b{font-size:17px}.hcard small{font-size:11px;opacity:.7}
+.hcard:disabled{opacity:1}
+#shop.handmode{display:block}
+#shop .hcard{flex:1 1 0}
+#shop .j-E{background:linear-gradient(135deg,#8fd3ff,#c9a2ff);box-shadow:0 0 12px #8fd3ff}#shop .j-A{background:#b9d3ff}#shop .j-B{background:#fff1b8}#shop .j-C{background:#c8f0c0}#shop .j-D{background:#f3c2d8}
+.hcard.m2{border-color:#ffc762;box-shadow:0 0 14px 2px #ffc76299;transform:translateY(-6px)}
+.hcard.m3{border-color:#fff;box-shadow:0 0 26px 8px #ffb02e;transform:translateY(-10px) scale(1.06);animation:glow .5s infinite alternate}
+@keyframes glow{to{box-shadow:0 0 34px 14px #ffd36b}}
+.hcard.deal{animation:flip .4s both;animation-delay:calc(var(--i) * .16s)}
+.hcard.m3.deal{animation:flip .4s both,glow .5s .8s infinite alternate;animation-delay:calc(var(--i) * .16s),.8s}
+.hcard.flip{animation:flip .45s both}
+.handMsg{text-align:center;margin:2px 0 8px;font-size:15px;min-height:2.4em}
+.handMsg.pop{animation:pop .5s .45s both}
+.boom{font-size:22px;color:#ffc762;text-shadow:0 0 12px #ff9f2a}
+#shop .dealBtn{width:100%;min-height:52px;font-size:18px;background:#ffc762;color:#231f34;font-weight:800}
+.dealBtn b{margin-left:6px}
+[data-hand=clean] :is(#storage,#waiting){display:none}
 #result{background:#2b2442;border:1px solid #ffc76255;border-radius:10px;padding:8px 10px;margin:0 0 8px;display:flex;flex-direction:column;gap:2px;font-size:13px}
 #result b{color:#ffc762;font-size:14px}
 #sheet{position:fixed;left:0;right:0;bottom:0;max-width:480px;margin:0 auto;max-height:78dvh;overflow:auto;background:#232741;border-radius:16px 16px 0 0;padding:14px 12px calc(14px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px #000a;z-index:5}

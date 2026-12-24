@@ -4,7 +4,7 @@
 //       드래그가 어려우면 카드를 차례로 탭해도 같은 일을 할 수 있다.
 import * as B from './battle.js';
 import {
-  W, H, GRID, CAPACITY, HEROES, SKILLS, SCENARIOS, PACKS, STORAGE_SIZE, SELL_PRICE, TRAITS, WEAPONS,
+  W, H, GRID, CAPACITY, HEROES, HAND, SKILLS, SCENARIOS, PACKS, STORAGE_SIZE, SELL_PRICE, TRAITS, WEAPONS,
   ADVANCED_TRAITS, VICTORY_GOLD, BATTLE_LIMIT_MS, ADVANCE_MS, LANES, BATTLE_TYPE, INHERIT_CHANCE,
 } from './config.js';
 import { loadHeroes, drawHero } from '../../assets/heroes/sprites.js';
@@ -50,7 +50,8 @@ export async function mount(root, { seed } = {}) {
   await cmdSheet.decode();
 
   // 개선안(3장 맞추기·깃발·사람 보정·자동 판매·재료 주머니)을 기본으로 켠다. 시험 도구에서 끄면 이전 방식과 비교할 수 있다.
-  let s = B.createBattle({ seed: seed ?? (Date.now() % 2 ** 31), test: { ...B.IMPROVED } });
+  let s = B.createBattle({ seed: seed ?? (Date.now() % 2 ** 31), test: { ...B.HAND_MODE } });
+  let shownSummon = 0;
   let shownMerge = 0; // 연출을 보여 준 마지막 승급 번호
   let flash = new Map(); // 승급한 영웅 id → 반짝임 끝 시각
   let sel = []; // 탭으로 고른 카드
@@ -102,6 +103,8 @@ export async function mount(root, { seed } = {}) {
     else if (act === 'replace') B.resolveInherit(s, i === 'giveup' ? null : id);
     else if (act === 'scenario') newRun({ seed: Date.now() % 2 ** 31, scenario: v });
     else if (act === 'toggle') s.test[v] = !s.test[v];
+    else if (act === 'deal') { B.deal(s); sel = []; }
+    else if (act === 'swap') B.swapCard(s, Number(v));
     else if (act === 'mode') { s.test[v] = !s.test[v]; newRun({ seed: s.seed, scenario: s.scenario }); }
     else if (act === 'outcome' || act === 'inherit') s.test[act] = v;
     else if (act === 'unlock') s.test.unlocked = s.test.unlocked.length ? [] : [...ADVANCED_TRAITS];
@@ -243,11 +246,12 @@ export async function mount(root, { seed } = {}) {
     fight.textContent = s.test.autoSell
       ? (s.waiting.length ? `전투 시작 (대기 ${s.waiting.length}장 자동 판매 +${s.waiting.length * SELL_PRICE}G)` : '전투 시작')
       : clear ? `카드 ${clear}장을 더 정리해 주세요` : '전투 시작';
+    showSummon();
     showMerge();
 
     const pick = s.picks.length ? B.findUnit(s, s.picks[0]) : null;
     let msg = {
-      prep: `${BATTLE_TYPE} · 적은 전투가 시작되면 오른쪽에서 몰려옵니다. 카드를 끌어 합성·배치하고, 영웅을 끌어 자리를 옮기세요.`,
+      prep: `${BATTLE_TYPE} · 적은 전투가 시작되면 오른쪽에서 몰려옵니다. ${s.test.hand ? '손패를 돌려 영웅을 소환하고 깃발을 지키세요.' : '카드를 끌어 합성·배치하고, 영웅을 끌어 자리를 옮기세요.'}`,
       battle: `자동전투 중 — 승패가 날 때까지 계속됩니다.${s.autoSold ? ` (대기 카드 ${s.autoSold}장 자동 판매 +${s.autoSold * SELL_PRICE}G)` : ''}`,
       return: `승리! +${VICTORY_GOLD} 골드 · 진형으로 돌아가는 중…`,
       advance: '문으로 전진 중…',
@@ -274,10 +278,37 @@ export async function mount(root, { seed } = {}) {
     renderTools();
   }
 
+  const JOB_ICON = { A: '🛡️', B: '✚', C: '🏹', D: '🗡️', E: '🔮' };
+  let handSeen = { n: 0, changed: null, swaps: 0 };
+  function handHtml(prep) {
+    const h = s.hand;
+    const cost = B.dealCost(s);
+    const freeLeft = Math.max(0, HAND.freeDeals - s.deals);
+    const dealBtn = `<button class="dealBtn" data-act="deal" ${B.canDeal(s) ? '' : 'disabled'}>${h ? '다시 ' : ''}돌리기 <b>${cost ? `${cost}G` : `무료 ${freeLeft}/${HAND.freeDeals}`}</b></button>`;
+    if (!h) return `<div class="hand empty"><p>손패 3장을 돌려 <b>같은 직업 2장이면 1성</b>, 교체해서 <b>3장이면 2성</b>을 한 번 더 소환합니다. 다시 돌리면 또 노릴 수 있습니다.<br><span class="dim">직업 5종 · 🔮 마법사는 희귀(8%)</span></p></div>${dealBtn}`;
+    const best = B.handBest(h.cards);
+    const fresh = h.n !== handSeen.n;
+    const swapped = !fresh && h.changed !== null && h.swaps !== handSeen.swaps ? h.changed : -1;
+    handSeen = { n: h.n, changed: h.changed, swaps: h.swaps };
+    const cards = h.cards.map((c, i) => {
+      const hit = best.count >= 2 && c === best.card ? (best.count >= 3 ? ' m3' : ' m2') : '';
+      const anim = fresh ? ' deal' : i === swapped ? ' flip' : '';
+      const can = prep && B.canSwap(s);
+      return `<button class="hcard j-${c}${hit}${anim}" style="--i:${i}" data-act="swap" data-v="${i}" ${can ? '' : 'disabled'}><span class="ic">${JOB_ICON[c]}</span><b>${HEROES[c].name}</b>${can && !hit ? '<small>탭해서 교체</small>' : ''}</button>`;
+    }).join('');
+    const rare = HEROES[best.card].rare && best.count >= 2 ? '<b class="boom">희귀!</b> ' : '';
+    const msg = rare + (h.triple ? `<b class="boom">${HEROES[best.card].name} 3장! ★★ 소환!</b>`
+      : h.pair ? `${HEROES[best.card].name} 2장 → ★ 소환! ${h.swaps ? '<br><span class="dim">남은 한 장을 교체해 3장을 노려 보세요 (교체 1회)</span>' : ''}`
+      : h.swaps ? '같은 직업이 없습니다. 한 장을 교체해 보세요 (교체 1회)' : '꽝! 다시 돌려 보세요');
+    return `<div class="hand">${cards}</div><p class="handMsg${fresh || swapped >= 0 ? ' pop' : ''}">${msg}</p>${dealBtn}`;
+  }
+
   function renderCards(prep) {
     const shop = Object.entries(PACKS).filter(([, pk]) => !pk.test || s.test.premium);
-    $('#shop').innerHTML = shop.map(([k, pk]) =>
+    $('#shop').innerHTML = s.test.hand ? handHtml(prep) : shop.map(([k, pk]) =>
       `<button data-act="buy" data-v="${k}" ${B.canBuy(s, k) ? '' : 'disabled'}>${pk.name} <b>${B.price(s, k)}G</b> · ${pk.size}장</button>`).join('');
+    $('#shop').classList.toggle('handmode', !!s.test.hand);
+    root.dataset.hand = s.test.hand && !s.storage.length && !s.waiting.length ? 'clean' : '';
     const fresh = new Set(s.lastPack ?? []);
     const cardBtn = (c, wait) => `<button class="cardx k-${c.kind}${sel.includes(c.id) ? ' on' : ''}${fresh.has(c.id) ? ' new' : ''}${wait ? ' wait' : ''}"
       data-card="${c.id}" ${prep ? '' : 'disabled'}><small>${kindName[c.kind]}</small><b>${esc(B.cardLabel(c))}</b><span>${esc(cardSub(c))}</span></button>`;
@@ -309,7 +340,9 @@ export async function mount(root, { seed } = {}) {
 
   function actionHtml() {
     sel = sel.filter((id) => B.findCard(s, id));
-    if (!sel.length) return '<span class="dim">카드를 다른 카드 위로 끌면 합성, 직업 카드를 전장으로 끌면 배치합니다. 차례로 탭해도 됩니다.</span>';
+    if (!sel.length) return s.test.hand
+      ? '<span class="dim">영웅을 끌어 자리를 옮기세요. 같은 영웅·같은 별 3명이면 자동 승급, 영웅을 다른 영웅 위로 끌면 확률 합성입니다.</span>'
+      : '<span class="dim">카드를 다른 카드 위로 끌면 합성, 직업 카드를 전장으로 끌면 배치합니다. 차례로 탭해도 됩니다.</span>';
     const c = B.findCard(s, sel[0]);
     const sellBtn = `<button data-act="sell" data-i="${c.id}">판매 +${SELL_PRICE}G</button>`;
     const unsel = '<button class="ghost2" data-act="unsel">선택 해제</button>';
@@ -405,7 +438,7 @@ export async function mount(root, { seed } = {}) {
     const prepSec = (rec.prepMs + (s.phase === 'prep' ? performance.now() - rec.prepFrom : 0)) / 1000;
     $('#tools').innerHTML = `
       <p>배치 (누르면 새 원정)</p><div class="row">${opt('scenario', s.scenario, Object.entries(SCENARIOS).map(([k, v]) => [k, v.name]))}</div>
-      <p>개선안 (누르면 같은 시드로 새 원정)</p><div class="row">${['match:3장 맞추기', 'bag:재료 주머니', 'flag:깃발', 'pity:사람 보정', 'autoSell:대기 자동 판매'].map((x) => { const [k, l] = x.split(':'); return `<button data-act="mode" data-v="${k}" aria-pressed="${!!s.test[k]}">${l}</button>`; }).join('')}</div>
+      <p>개선안 (누르면 같은 시드로 새 원정)</p><div class="row">${['hand:손패 소환', 'match:3장 맞추기', 'bag:재료 주머니', 'flag:깃발', 'pity:사람 보정', 'autoSell:대기 자동 판매'].map((x) => { const [k, l] = x.split(':'); return `<button data-act="mode" data-v="${k}" aria-pressed="${!!s.test[k]}">${l}</button>`; }).join('')}</div>
       <p>기능</p><div class="row">${tog('synth', '영웅 합성')}${tog('premium', '상위팩 판매')}${tog('personGuarantee', '팩마다 사람 1장')}${tog('showEntry', '적 진입 위치 표시')}
         <button data-act="unlock" aria-pressed="${s.test.unlocked.length > 0}">고급 특성 해금</button></div>
       <p>합성 결과</p><div class="row">${opt('outcome', s.test.outcome, [['random', '추첨'], ['absorb', '흡수'], ['fuse', '융합'], ['mutant', '돌연변이']])}</div>
@@ -457,15 +490,18 @@ export async function mount(root, { seed } = {}) {
       const { action, t } = pose(u, walking);
       if (u.flag) drawFlag(X, u.y);
       else if (u.commander) drawCommander(action, t, X, u.y, u.left);
-      else drawHero(ctx, sheet, u.hero, action, t, X, u.y, 1, u.left);
+      else {
+        if (u.rare) drawAura(u, X, u.y);
+        drawHero(ctx, sheet, u.hero, action, t, X, u.y, 1, u.left);
+      }
       ctx.globalAlpha = 1;
       if (!walking) drawHp(u, X, u.y - (u.commander ? 50 : 42));
       if (u.flag) label(X, u.y - 54, '깃발', '#ffc762');
       else if (u.commander) label(X, u.y - 54, '지휘자', '#ffc762');
       if (u.star > 1) label(X, u.y - (u.kind !== 'normal' ? 54 : 46), '★'.repeat(u.star), '#ffe08a');
       const fl = flash.get(u.id);
-      if (fl && performance.now() < fl) drawBurst(X, u.y - 18, 1 - (fl - performance.now()) / 900);
-      else if (u.kind !== 'normal') label(X, u.y - 46, u.name, u.color);
+      if (fl && performance.now() < fl) drawBurst(X, u.y - 18, Math.max(0, 1 - (fl - performance.now()) / 900));
+      if (u.kind !== 'normal' || u.rare) label(X, u.y - (u.star > 1 ? 54 : 46), u.name, u.color);
     }
   }
 
@@ -534,6 +570,13 @@ export async function mount(root, { seed } = {}) {
     clearTimeout(revealTimer);
     revealTimer = setTimeout(() => { el.hidden = true; }, 2600);
   }
+  function showSummon() {
+    const m = s.lastSummon;
+    if (!m || m.seq === shownSummon) return;
+    shownSummon = m.seq;
+    for (const x of m.list) if (x.unitId) flash.set(x.unitId, performance.now() + (x.star > 1 ? 1400 : 900));
+  }
+
   function showMerge() {
     const m = s.lastMerge;
     if (!m || m.seq === shownMerge) return;

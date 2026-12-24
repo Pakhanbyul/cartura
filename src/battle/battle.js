@@ -12,7 +12,7 @@ import {
   START_GOLD, VICTORY_GOLD, STORAGE_SIZE, SELL_PRICE, PRICE_STEP, CARD_KINDS, PACKS,
   WEAPONS, TRAITS, BASE_TRAITS, ADVANCED_TRAITS, GRADES, GRADE_MULT, GEARS, HEROES, COMMANDER,
   SKILLS, SKILL_MAX_LEVEL, COMMON_SLOTS, INHERIT_CHANCE, ABSORB_GAIN, SYNTH_ODDS, FUSIONS,
-  MATCH, FLAG, PITY_PACKS, IMPROVED_GROWTH, ATTACK_IMPACT_MS, ENEMY_TYPES, LANES, WAVES, STAGE_HP_GROWTH, RETURN_MS, ADVANCE_MS, DOORS, SCENARIOS,
+  MATCH, FLAG, PITY_PACKS, HAND, IMPROVED_GROWTH, ATTACK_IMPACT_MS, ENEMY_TYPES, LANES, WAVES, STAGE_HP_GROWTH, RETURN_MS, ADVANCE_MS, DOORS, SCENARIOS,
 } from './config.js';
 
 // test: 시험 도구 (정식 화면에는 없다)
@@ -22,10 +22,12 @@ import {
 //   개선안: match 3장 맞추기, flag 지휘자 대신 깃발, pity 사람·직업 보정, autoSell 대기 카드 자동 판매(전투 잠금 없음)
 export const DEFAULT_TEST = {
   premium: false, synth: true, outcome: 'random', inherit: 'random', unlocked: [], personGuarantee: false, showEntry: false,
-  match: false, flag: false, pity: false, autoSell: false, bag: false,
+  match: false, flag: false, pity: false, autoSell: false, bag: false, hand: false,
 };
 //   bag 재료 주머니: 무기·장비는 보관함 칸을 차지하지 않고 종류별로 겹쳐 모인다
 export const IMPROVED = { match: true, flag: true, pity: true, autoSell: true, bag: true };
+//   hand 손패 소환: 카드팩·보관함 대신 손패 3장을 돌려 영웅을 바로 소환한다
+export const HAND_MODE = { match: true, flag: true, autoSell: true, hand: true };
 
 export function createBattle({ seed = 1, scenario = 'basic', test, gold } = {}) {
   const sc = SCENARIOS[scenario] ? scenario : 'basic';
@@ -63,6 +65,9 @@ export function createBattle({ seed = 1, scenario = 'basic', test, gold } = {}) 
     lastPack: null,
     lastMerge: null, // 마지막 자동 승급 목록 (연출용, seq로 새 승급 구분)
     autoSold: 0,
+    hand: null, // 손패 소환: { cards, swaps, pair, triple, n }
+    deals: 0, // 이번 스테이지 돌리기 횟수
+    lastSummon: null, // 마지막 소환 목록 (연출용, seq)
     log: newLog(),
     nextId: 1,
   };
@@ -72,7 +77,7 @@ export function createBattle({ seed = 1, scenario = 'basic', test, gold } = {}) 
     const u = addHero(s, h.card, h.trait, h.gear ? { gear: h.gear[0], grade: h.gear[1] } : null, { c: h.c, r: h.r });
     if (h.skills) u.skills = h.skills.map(([id, level]) => ({ id, level }));
   }
-  for (const c of def.storage) receive(s, { id: s.nextId++, ...c });
+  if (!s.test.hand) for (const c of def.storage) receive(s, { id: s.nextId++, ...c });
   buildWaves(s);
   checkMerge(s);
   return s;
@@ -82,7 +87,7 @@ function newLog() {
   return {
     packs: 0, packGold: 0, cardsGot: 0, personCards: 0, packsNoPerson: 0, noPersonStreak: 0, maxNoPersonStreak: 0,
     firstCraftPack: null, crafted: 0, deployed: 0, moved: 0, swapped: 0, equipped: 0,
-    sold: 0, sellGold: 0, cantAfford: 0, merges: 0, autoSold: 0, dryStreak: 0, pity: 0, synth: [], battles: [], stageStartGold: 0, stageDeploys: 0,
+    sold: 0, sellGold: 0, cantAfford: 0, merges: 0, autoSold: 0, deals: 0, dealGold: 0, swaps: 0, summons: 0, pairs: 0, triples: 0, dryStreak: 0, pity: 0, synth: [], battles: [], stageStartGold: 0, stageDeploys: 0,
   };
 }
 
@@ -409,6 +414,7 @@ export function deploy(s, jobId, cell) {
   if (!inGrid(target) || occupant(s, target)) return null;
   removeCard(s, jobId);
   const u = addHero(s, c.card, c.trait, c.gear, target, c.star ?? 1);
+  if (HEROES[c.card].rare) { u.rare = true; u.color = HEROES[c.card].color; }
   fillStorage(s);
   s.log.deployed++;
   s.log.stageDeploys++;
@@ -464,6 +470,75 @@ export function equip(s, gearId, heroId) {
   s.lastResult = { type: 'equip', name: u.name, gear: gearLabel(u.gear), returned: old ? gearLabel(old) : null };
   checkMerge(s);
   return true;
+}
+
+// ── 손패 소환 ──
+// 돌리기: 손패 3장을 새로 뽑는다. 같은 직업 2장 → 그 직업 1성 소환, 3장 → 2성 소환 (손패마다 각각 한 번).
+// 교체: 손패 한 장을 다시 뽑는다 (돌리기마다 1회). 교체로 2장·3장이 되면 아직 받지 않은 소환을 준다.
+// 소환된 영웅은 격자 빈칸에 바로 선다. 자리가 없으면 직업 카드로 보관함에 들어간다.
+export const dealCost = (s) => (s.deals < HAND.freeDeals ? 0 : HAND.cost + HAND.step * (s.deals - HAND.freeDeals));
+export const canDeal = (s) => s.test.hand && free(s) && s.gold >= dealCost(s);
+export const canSwap = (s) => s.test.hand && free(s) && !!s.hand && s.hand.swaps > 0 && !s.hand.triple;
+
+const drawJob = (s) => weighted(s.packRng, HAND.jobs);
+
+export function deal(s) {
+  if (!canDeal(s)) return null;
+  const cost = dealCost(s);
+  s.gold -= cost;
+  s.deals++;
+  s.log.deals++;
+  s.log.dealGold += cost;
+  s.hand = { cards: Array.from({ length: HAND.size }, () => drawJob(s)), swaps: HAND.swaps, pair: false, triple: false, n: s.log.deals, changed: null };
+  s.lastResult = { type: 'deal', cost };
+  return evalHand(s);
+}
+
+export function swapCard(s, i) {
+  if (!canSwap(s) || !(i >= 0 && i < s.hand.cards.length)) return null;
+  s.hand.cards[i] = drawJob(s);
+  s.hand.swaps--;
+  s.hand.changed = i;
+  s.log.swaps++;
+  return evalHand(s);
+}
+
+// 손패에서 가장 많은 직업과 장수
+export function handBest(cards) {
+  const n = {};
+  for (const c of cards) n[c] = (n[c] ?? 0) + 1;
+  const [card, count] = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
+  return { card, count };
+}
+
+function evalHand(s) {
+  const h = s.hand;
+  const { card, count } = handBest(h.cards);
+  const got = [];
+  if (count >= 2 && !h.pair) { h.pair = true; s.log.pairs++; got.push(summon(s, card, 1)); }
+  if (count >= 3 && !h.triple) { h.triple = true; s.log.triples++; got.push(summon(s, card, 2)); }
+  if (got.length) {
+    s.lastSummon = { list: got, seq: (s.lastSummon?.seq ?? 0) + 1 };
+    checkMerge(s);
+  }
+  return got;
+}
+
+function summon(s, card, star) {
+  const traits = [...BASE_TRAITS, ...s.test.unlocked];
+  const trait = pick(s.rng, traits);
+  s.log.summons++;
+  if (heroCount(s) < CAPACITY) {
+    const p = cellPos({ c: 3, r: 1 });
+    const cell = nearestEmpty(s, p.x, p.y + 13, 999);
+    if (cell) {
+      const u = addHero(s, card, trait, null, cell, star);
+      if (HEROES[card].rare) { u.rare = true; u.color = HEROES[card].color; }
+      return { name: HEROES[card].name, star, trait, unitId: u.id, rare: !!HEROES[card].rare };
+    }
+  }
+  const c = receive(s, { id: s.nextId++, kind: 'job', card, trait, gear: null, star });
+  return { name: HEROES[card].name, star, trait, cardId: c.id, stored: true };
 }
 
 // ── 3장 맞추기 (개선안) ──
@@ -978,6 +1053,8 @@ export function nextStage(s) {
   s.lastResult = null;
   s.log.stageStartGold = s.gold;
   s.log.stageDeploys = 0;
+  s.deals = 0;
+  s.hand = null;
   for (const u of s.allies) {
     u.alive = true; u.hp = u.maxHp; u.diedAt = null; u.action = 'idle';
     place(u, u.home);

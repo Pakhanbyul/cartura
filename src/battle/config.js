@@ -35,6 +35,9 @@ export const PACKS = {
 export const MATCH = { need: 3, maxStar: 3, starMult: 0.8, kinds: { job: 35, gear: 30, weapon: 20, person: 15 } };
 export const FLAG = { name: '깃발', hp: 300 }; // 지휘자 대신 지키는 대상. 공격하지 않는다.
 export const PITY_PACKS = 2; // 사람·직업 카드가 이만큼 연속으로 안 나오면 다음 팩에 1장 보장
+// 손패 소환 (2026-12-24 디렉터 제안): 손패 3장을 돌려 같은 직업 2장이면 1성, 교체해서 3장이 되면 2성을 한 번 더 소환
+// 돌리기 가격: 스테이지 안에서 돌릴 때마다 비싸지고(디렉터 확정 방향, 5G부터 +2G는 Claude 시험값) 다음 스테이지에 기본가로. 돌릴 때마다 교체 1회. 다시 돌리면 또 2장·3장 소환을 노릴 수 있다.
+export const HAND = { size: 3, freeDeals: 0, swaps: 1, cost: 5, step: 2, jobs: { A: 23, B: 23, C: 23, D: 23, E: 8 } }; // 5종, 마법사만 8%
 
 // 무기 → 직업 [기획] 검·성물·활·단검 = 기사·사제·궁수·도적
 export const WEAPONS = {
@@ -70,6 +73,8 @@ export const HEROES = {
   B: { hero: 'priest', name: '사제', hp: 75, atk: 5, heal: 14, intervalMs: 1200, role: 'healer', range: 90, speed: 36, unique: '치유의 빛', pool: ['regen', 'bless', 'guard'] },
   C: { hero: 'archer', name: '궁수', hp: 65, atk: 11, intervalMs: 850, role: 'ranged', range: 115, speed: 38, unique: '원거리 사격', pool: ['focus', 'haste', 'strike'] },
   D: { hero: 'rogue', name: '도적', hp: 80, atk: 17, intervalMs: 1100, role: 'assassin', range: 20, speed: 52, unique: '약점 노리기', pool: ['focus', 'haste', 'strike'] },
+  // 희귀 직업 (손패 소환 전용, 등장 8%) [Claude]: 사제 그림에 푸른 기운. 무기 카드는 없다.
+  E: { hero: 'priest', name: '마법사', hp: 95, atk: 24, intervalMs: 1300, role: 'ranged', range: 110, speed: 36, unique: '비전 폭발', pool: ['focus', 'strike', 'bless'], rare: true, color: '#8fd3ff' },
 };
 // 지휘자 [기획] 원거리 카드 투척, 직업 카드·수용량과 별도, 합성 재료 불가, 사망 시 패배(시험).
 // 1단계는 기본 공격만 (고유 능력 비활성). battle-v3 시트: 210ms에 카드가 손을 떠난다. 수치 [Claude]
